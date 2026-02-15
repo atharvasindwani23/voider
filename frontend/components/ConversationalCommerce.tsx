@@ -76,8 +76,9 @@ async function storeLocationInMemory(
 
     // Attempt reverse geocoding using a free service
     try {
+      // Use zoom=18 for street-level accuracy, addressdetails=1 for full breakdown
       const geocodeResponse = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${position.latitude}&lon=${position.longitude}&zoom=10`,
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${position.latitude}&lon=${position.longitude}&zoom=18&addressdetails=1`,
         {
           headers: {
             "User-Agent": "VoiceCart/1.0",
@@ -86,12 +87,29 @@ async function storeLocationInMemory(
       );
       if (geocodeResponse.ok) {
         const geocodeData = await geocodeResponse.json();
+        const addr = geocodeData.address || {};
+        
+        // Try multiple fields for city name (Nominatim uses different fields depending on location)
+        const city = addr.city || addr.town || addr.village || addr.municipality || 
+                     addr.suburb || addr.neighbourhood || addr.hamlet || addr.locality;
+        
+        // Build a cleaner formatted address
+        const addressParts = [
+          addr.house_number,
+          addr.road || addr.street,
+          city,
+          addr.state,
+          addr.postcode,
+        ].filter(Boolean);
+        
         locationInfo = {
-          city: geocodeData.address?.city || geocodeData.address?.town || geocodeData.address?.village,
-          region: geocodeData.address?.state,
-          country: geocodeData.address?.country,
-          formatted_address: geocodeData.display_name,
+          city: city,
+          region: addr.state,
+          country: addr.country,
+          formatted_address: addressParts.length > 0 ? addressParts.join(", ") : geocodeData.display_name,
         };
+        
+        console.log("Geocoded location:", locationInfo);
       }
     } catch (geocodeError) {
       console.log("Reverse geocoding failed, storing coordinates only:", geocodeError);

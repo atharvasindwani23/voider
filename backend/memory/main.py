@@ -961,17 +961,23 @@ async def store_or_update_location(
     The location is stored as a memory with type LOCATION for semantic search,
     and also updates the user profile's default location metadata.
     """
-    # Build location content string for semantic search
-    location_parts = []
-    if location.formatted_address:
-        location_parts.append(location.formatted_address)
-    elif location.city or location.region:
-        parts = [p for p in [location.city, location.region, location.country] if p]
-        location_parts.append(", ".join(parts))
-    
-    location_content = f"User's current location is at coordinates ({location.latitude}, {location.longitude})"
-    if location_parts:
-        location_content += f" near {location_parts[0]}"
+    # Build location content string for semantic search - prioritize city name
+    if location.city:
+        # City is available - use it as the primary identifier
+        location_parts = [location.city]
+        if location.region:
+            location_parts.append(location.region)
+        if location.country:
+            location_parts.append(location.country)
+        location_content = f"User is located in {', '.join(location_parts)}"
+        if location.formatted_address:
+            location_content += f" at {location.formatted_address}"
+    elif location.formatted_address:
+        # No city but have formatted address
+        location_content = f"User is located at {location.formatted_address}"
+    else:
+        # Fallback to coordinates only
+        location_content = f"User's current location is at coordinates ({location.latitude}, {location.longitude})"
     
     # Search for existing location memory for this user
     try:
