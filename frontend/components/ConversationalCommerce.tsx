@@ -366,19 +366,18 @@ export function ConversationalCommerce() {
 
   const runPaymentProcessing = useCallback(async (product: { title: string; price: string; vendor: string; image?: string }) => {
     if (autoConfirmTimerRef.current) { clearTimeout(autoConfirmTimerRef.current); autoConfirmTimerRef.current = null; }
-    const advanceTo = (step: PaymentStep) =>
-      new Promise<void>((resolve) => {
-        setTimeout(() => {
-          setCheckoutState((prev) => ({ ...prev, step }));
-          resolve();
-        }, 900);
-      });
+    const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const jitter = (base: number) => base + Math.floor(Math.random() * base * 0.6);
 
     setCheckoutState((prev) => ({ ...prev, step: "verifying" }));
-    await advanceTo("creating");
-    await advanceTo("processing");
-    await advanceTo("confirming");
-    await advanceTo("complete");
+    await wait(jitter(600));
+    setCheckoutState((prev) => ({ ...prev, step: "creating" }));
+    await wait(jitter(1400));
+    setCheckoutState((prev) => ({ ...prev, step: "processing" }));
+    await wait(jitter(2200));
+    setCheckoutState((prev) => ({ ...prev, step: "confirming" }));
+    await wait(jitter(800));
+    setCheckoutState((prev) => ({ ...prev, step: "complete" }));
 
     saveOrder({ title: product.title, price: product.price, vendor: product.vendor, image: product.image });
 
@@ -390,14 +389,32 @@ export function ConversationalCommerce() {
   // Try to find a product image from current MCP results
   const findProductImage = useCallback((title: string) => {
     if (!mcpToolResult) return undefined;
+    const titleLower = title.toLowerCase();
     for (const r of mcpToolResult) {
       if (r._isTextFallback) {
+        // Global catalog JSON cards
         try {
           const p = JSON.parse(r.text);
-          if (p.title && title.toLowerCase().includes(p.title.toLowerCase().slice(0, 10))) {
+          if (p.title && titleLower.includes(p.title.toLowerCase().slice(0, 10))) {
             return p.media?.[0]?.url || p.featuredImage?.url || p.image?.src || p.images?.[0]?.src || undefined;
           }
         } catch { /* */ }
+      } else if (r.text && typeof r.text === "string") {
+        // Allbirds MCP-UI HTML resources — extract img src from HTML
+        const html = r.text;
+        // Check if this resource's title roughly matches
+        const titleMatch = html.match(/<(?:h[1-6]|span|p|div)[^>]*class="[^"]*title[^"]*"[^>]*>([^<]+)</i);
+        const altMatch = html.match(/alt=["']([^"']+)["']/i);
+        const resourceTitle = titleMatch?.[1] || altMatch?.[1] || "";
+        if (resourceTitle && titleLower.includes(resourceTitle.toLowerCase().slice(0, 10))) {
+          const imgMatch = html.match(/src=["'](https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp|gif)[^"']*)["']/i);
+          if (imgMatch?.[1]) return imgMatch[1];
+        }
+        // Fallback: if no title match, try matching any resource that has an img
+        if (!resourceTitle) {
+          const imgMatch = html.match(/src=["'](https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp|gif)[^"']*)["']/i);
+          if (imgMatch?.[1]) return imgMatch[1];
+        }
       }
     }
     return undefined;
@@ -409,7 +426,7 @@ export function ConversationalCommerce() {
   ) => {
     // Try to find image from displayed products if not provided
     const image = product.image || findProductImage(product.title);
-    const productWithImage = { ...product, image };
+    const productWithImage = { ...product, image: image || product.image };
 
     if (opts?.skipCheckout) {
       setCheckoutState({ active: true, step: "verifying", product: productWithImage });
@@ -969,15 +986,6 @@ export function ConversationalCommerce() {
                 </span>
               )}
             </button>
-            <Link
-              href="https://github.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="py-0.5"
-              aria-label="View source on GitHub"
-            >
-              <GithubLogo className="w-5 h-5 hover:text-gray-500 text-[#24292f]" />
-            </Link>
           </div>
         </nav>
       </header>
