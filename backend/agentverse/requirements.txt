@@ -1,0 +1,16 @@
+# VoiceCart Agentverse Deployment
+# ================================
+# Minimal dependencies for Render deployment
+
+# Fetch.ai uAgents (pinned versions per docs)
+uagents==0.23.6
+uagents-core==0.4.0
+
+# OpenAI client (for ASI:One API compatibility)
+openai
+
+# HTTP client for Bright Data MCP
+httpx
+
+# Environment variables
+python-dotenv
