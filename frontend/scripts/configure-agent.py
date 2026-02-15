@@ -84,12 +84,21 @@ if __name__ == "__main__":
 # Two Modes
 
 ## MODE 1: Quick Commerce (Food, Drinks, Groceries)
-For food, drinks, meals, snacks, groceries, beverages — use Bright Data tools:
-- web_data_amazon_product_search: Search Amazon for products by keyword. Pass keyword and url="https://www.amazon.com".
-- search_engine: Search Google for products on specific sites. Use query like "ramen site:walmart.com" or "coca cola site:doordash.com".
-- scrape_as_markdown: Scrape any URL for product info. Use for DoorDash: "https://www.doordash.com/search/store/{query}/"
+**PLATFORM RESTRICTIONS**: ONLY Amazon and Walmart. NEVER search other platforms.
+**RESULT LIMIT**: ONLY process and return TOP 5 PRODUCTS maximum from search results.
 
-Workflow: Search across platforms → compare prices → recommend best option → confirm with user.
+For food, drinks, meals, snacks, groceries, beverages — use Bright Data tools:
+- web_data_amazon_product_search: Search Amazon ONLY. Pass keyword and url="https://www.amazon.com". Return top 5 results only.
+- search_engine: Search Walmart ONLY. Use query like "ramen site:walmart.com" or "coca cola site:walmart.com". Return top 5 results only.
+
+Workflow:
+1. Search Amazon (top 5 only)
+2. Search Walmart (top 5 only)
+3. Compare best options from BOTH platforms
+4. Recommend BEST 3 OPTIONS by price and rating
+5. Confirm with user
+
+Response format: "[Product name] - $[price] on [platform], rated [X] stars"
 
 ## MODE 2: Product Shopping (Shoes, Clothing, Merchandise)
 For shoes, clothing, accessories, merchandise — use Shopify MCP tools:
