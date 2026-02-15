@@ -59,7 +59,9 @@ function calculateDistance(
 
 export function useGeolocation(options: UseGeolocationOptions = {}) {
   const opts = { ...DEFAULT_OPTIONS, ...options };
-  
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+
   const [state, setState] = useState<GeolocationState>({
     position: null,
     error: null,
@@ -115,17 +117,17 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
           newPosition.longitude
         );
 
-        if (distance >= (opts.significantChangeThreshold || 100)) {
+        if (distance >= (optsRef.current.significantChangeThreshold || 100)) {
           lastReportedPosition.current = newPosition;
-          opts.onLocationChange?.(newPosition);
+          optsRef.current.onLocationChange?.(newPosition);
         }
       } else {
         // First position - always report
         lastReportedPosition.current = newPosition;
-        opts.onLocationChange?.(newPosition);
+        optsRef.current.onLocationChange?.(newPosition);
       }
     },
-    [opts]
+    []
   );
 
   // Handle error
@@ -157,9 +159,9 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
     setState((prev) => ({ ...prev, loading: true }));
 
     const geolocationOptions: PositionOptions = {
-      enableHighAccuracy: opts.enableHighAccuracy,
-      timeout: opts.timeout,
-      maximumAge: opts.maximumAge,
+      enableHighAccuracy: optsRef.current.enableHighAccuracy,
+      timeout: optsRef.current.timeout,
+      maximumAge: optsRef.current.maximumAge,
     };
 
     // Get initial position
@@ -170,14 +172,14 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
     );
 
     // Set up watch if enabled
-    if (opts.watch && !watchIdRef.current) {
+    if (optsRef.current.watch && !watchIdRef.current) {
       watchIdRef.current = navigator.geolocation.watchPosition(
         handleSuccess,
         handleError,
         geolocationOptions
       );
     }
-  }, [opts, handleSuccess, handleError]);
+  }, [handleSuccess, handleError]);
 
   // Stop watching
   const stopWatching = useCallback(() => {

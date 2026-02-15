@@ -322,6 +322,109 @@ export function ConversationalCommerce() {
   const orderConfirmationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [agentActivity, setAgentActivity] = useState("");
 
+  // Orders from localStorage
+  interface OrderRecord {
+    id: string;
+    title: string;
+    price: string;
+    vendor: string;
+    image?: string;
+    timestamp: number;
+  }
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [showOrders, setShowOrders] = useState(false);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("voiceCartOrders");
+      if (stored) setOrders(JSON.parse(stored));
+    } catch { /* */ }
+  }, []);
+
+  const saveOrder = useCallback((order: Omit<OrderRecord, "id" | "timestamp">) => {
+    const newOrder: OrderRecord = {
+      ...order,
+      id: `order_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: Date.now(),
+    };
+    setOrders((prev) => {
+      const updated = [newOrder, ...prev];
+      localStorage.setItem("voiceCartOrders", JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
+  // Payment pipeline state
+  type PaymentStep = "checkout" | "verifying" | "creating" | "processing" | "confirming" | "complete";
+  const [checkoutState, setCheckoutState] = useState<{
+    active: boolean;
+    step: PaymentStep;
+    product: { title: string; price: string; vendor: string; image?: string } | null;
+    checkoutUrl?: string;
+  }>({ active: false, step: "checkout", product: null });
+  const autoConfirmTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const runPaymentProcessing = useCallback(async (product: { title: string; price: string; vendor: string; image?: string }) => {
+    if (autoConfirmTimerRef.current) { clearTimeout(autoConfirmTimerRef.current); autoConfirmTimerRef.current = null; }
+    const advanceTo = (step: PaymentStep) =>
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          setCheckoutState((prev) => ({ ...prev, step }));
+          resolve();
+        }, 900);
+      });
+
+    setCheckoutState((prev) => ({ ...prev, step: "verifying" }));
+    await advanceTo("creating");
+    await advanceTo("processing");
+    await advanceTo("confirming");
+    await advanceTo("complete");
+
+    saveOrder({ title: product.title, price: product.price, vendor: product.vendor, image: product.image });
+
+    setTimeout(() => {
+      setCheckoutState({ active: false, step: "checkout", product: null });
+    }, 4000);
+  }, [saveOrder]);
+
+  // Try to find a product image from current MCP results
+  const findProductImage = useCallback((title: string) => {
+    if (!mcpToolResult) return undefined;
+    for (const r of mcpToolResult) {
+      if (r._isTextFallback) {
+        try {
+          const p = JSON.parse(r.text);
+          if (p.title && title.toLowerCase().includes(p.title.toLowerCase().slice(0, 10))) {
+            return p.media?.[0]?.url || p.featuredImage?.url || p.image?.src || p.images?.[0]?.src || undefined;
+          }
+        } catch { /* */ }
+      }
+    }
+    return undefined;
+  }, [mcpToolResult]);
+
+  const runPaymentPipeline = useCallback((
+    product: { title: string; price: string; vendor: string; image?: string },
+    opts?: { checkoutUrl?: string; skipCheckout?: boolean; autoConfirm?: boolean }
+  ) => {
+    // Try to find image from displayed products if not provided
+    const image = product.image || findProductImage(product.title);
+    const productWithImage = { ...product, image };
+
+    if (opts?.skipCheckout) {
+      setCheckoutState({ active: true, step: "verifying", product: productWithImage });
+      runPaymentProcessing(productWithImage);
+    } else {
+      setCheckoutState({ active: true, step: "checkout", product: productWithImage, checkoutUrl: opts?.checkoutUrl });
+      // Auto-confirm after brief delay when triggered by agent
+      if (opts?.autoConfirm) {
+        autoConfirmTimerRef.current = setTimeout(() => {
+          runPaymentProcessing(productWithImage);
+        }, 1800);
+      }
+    }
+  }, [runPaymentProcessing, findProductImage]);
+
   useEffect(() => {
     checkEnvironment().then(setEnvStatus);
   }, []);
@@ -337,10 +440,13 @@ export function ConversationalCommerce() {
   const conversation = useConversation({
     connectionType: "webrtc",
     clientTools: {
-      redirect_to_checkout: async ({ url }: { url: string }) => {
-        console.log("Redirecting to checkout:", url);
-        window.open(url, "_blank", "noopener,noreferrer");
-        return "Redirected to checkout successfully";
+      redirect_to_checkout: async ({ url, title, price, vendor }: { url: string; title?: string; price?: string; vendor?: string }) => {
+        console.log("Initiating checkout:", url);
+        runPaymentPipeline(
+          { title: title || "Item", price: price || "", vendor: vendor || "Allbirds" },
+          { checkoutUrl: url, autoConfirm: true }
+        );
+        return "Checkout opened and payment is being processed.";
       },
       place_order: async ({
         item,
@@ -351,16 +457,12 @@ export function ConversationalCommerce() {
         platform: string;
         price: number;
       }) => {
-        console.log(`Placing order: ${item} from ${platform} for $${price}`);
-        // Show order confirmation overlay
-        setOrderConfirmation({ item, platform, price });
-        if (orderConfirmationTimeoutRef.current) {
-          clearTimeout(orderConfirmationTimeoutRef.current);
-        }
-        orderConfirmationTimeoutRef.current = setTimeout(() => {
-          setOrderConfirmation(null);
-        }, 5000);
-        return `Order placed: ${item} from ${platform} for $${price.toFixed(2)}. Payment processing via Visa.`;
+        console.log(`Processing payment: ${item} from ${platform} — $${price}`);
+        runPaymentPipeline(
+          { title: item, price: price.toFixed(2), vendor: platform },
+          { skipCheckout: true }
+        );
+        return `Order is being processed for ${item} from ${platform}.`;
       },
       open_cart: async () => {
         console.log("Opening cart");
@@ -403,18 +505,80 @@ export function ConversationalCommerce() {
       setIsLoading(false);
     },
     onMCPToolCall: (toolCall) => {
-      console.log("MCP tool call:", { toolCall });
-      const uiResources = toolCall.result?.reduce((acc: any, result: any) => {
-        if (result.type === "resource") {
-          return [...acc, result.resource];
-        }
+      const tc = toolCall as any;
+      const toolName = tc.tool_name || tc.name || "unknown";
+      const state = tc.state || "unknown";
+      console.log(`🔧 MCP [${state}] ${toolName}`, tc.parameters || {});
+
+      // Handle different states of the tool call lifecycle
+      if (state === "loading") {
+        setAgentActivity(`Searching: ${toolName}...`);
+        return; // Wait for success/failure
+      }
+
+      if (state === "failure") {
+        console.error(`❌ ${toolName} failed:`, tc.error_message);
+        setAgentActivity("");
+        return;
+      }
+
+      if (state === "awaiting_approval") {
+        console.log(`⏳ ${toolName} awaiting approval`);
+        return;
+      }
+
+      // state === "success" — process results
+      const results = tc.result;
+      if (!results || !Array.isArray(results)) {
+        console.log(`⚠️ ${toolName}: success but no result array`, typeof results);
+        setAgentActivity("");
+        return;
+      }
+
+      console.log(`🔧 ${toolName} result: ${results.length} entries, types: [${results.map((r: any) => r.type).join(", ")}]`);
+
+      // 1. Check for UI resources (Allbirds/Storefront MCP returns these)
+      const uiResources = results.reduce((acc: any, r: any) => {
+        if (r.type === "resource") return [...acc, r.resource];
         return acc;
       }, []);
-      console.log("UI Resources:", uiResources);
-      setMcpToolResult(uiResources);
-      if (uiResources && uiResources.length > 0) {
+
+      if (uiResources.length > 0) {
+        console.log(`✅ ${toolName} returned ${uiResources.length} UI resources`);
+        setMcpToolResult(uiResources);
         setViewState("results");
+        setAgentActivity("");
+        return;
       }
+
+      // 2. Fallback: parse text results for product data (search_global_products returns text-only)
+      const textResults = results.filter((r: any) => r.type === "text");
+      if (textResults.length > 0) {
+        for (const tr of textResults) {
+          try {
+            const parsed = JSON.parse(tr.text);
+            const products = parsed.products || parsed.offers || parsed.results || [];
+            if (products.length > 0) {
+              console.log(`✅ Parsed ${products.length} products from text`);
+              const syntheticResources = products.slice(0, 6).map((p: any) => ({
+                uri: `ui://product/${p.product_id || p.id || p.title}`,
+                mimeType: "application/json",
+                text: JSON.stringify(p),
+                _isTextFallback: true,
+              }));
+              setMcpToolResult(syntheticResources);
+              setViewState("results");
+              setAgentActivity("");
+              return;
+            }
+          } catch {
+            console.log(`📝 ${toolName} non-JSON text:`, tr.text?.substring(0, 200));
+          }
+        }
+      }
+
+      console.log(`⚠️ ${toolName}: no displayable results found`);
+      setAgentActivity("");
     },
     onDebug: (debugInfo) => {
       console.log(
@@ -526,6 +690,11 @@ export function ConversationalCommerce() {
       } else if (e.key === "3") {
         setAgentActivity((prev) =>
           prev === "" ? "Searching..." : prev === "Searching..." ? "Comparing prices..." : prev === "Comparing prices..." ? "Placing order..." : ""
+        );
+      } else if (e.key === "5") {
+        runPaymentPipeline(
+          { title: "Tree Dasher 2", price: "120.00", vendor: "Allbirds" },
+          { checkoutUrl: "https://allbirds.com/cart/123:1" }
         );
       } else if (e.key === "4") {
         // Mock product cards — matches VoiceCart minimal UI style
@@ -785,7 +954,21 @@ export function ConversationalCommerce() {
             </Link>
           </div>
 
-          <div className="flex gap-4 justify-end">
+          <div className="flex gap-4 justify-end items-center">
+            <button
+              onClick={() => setShowOrders(true)}
+              className="relative py-0.5 text-gray-600 hover:text-gray-900 transition-colors"
+              aria-label="View orders"
+            >
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
+              </svg>
+              {orders.length > 0 && (
+                <span className="absolute -top-1 -right-1.5 w-4 h-4 bg-black text-white text-[9px] font-medium rounded-full flex items-center justify-center">
+                  {orders.length}
+                </span>
+              )}
+            </button>
             <Link
               href="https://github.com"
               target="_blank"
@@ -935,8 +1118,8 @@ export function ConversationalCommerce() {
                   {isMuted ? "Muted" : agentActivity || (conversation.isSpeaking ? "Speaking..." : "Listening...")}
                 </motion.p>
 
-                {/* Subtitle — fixed height so no layout shift */}
-                <div className="h-5 flex items-center justify-center">
+                {/* Subtitle — single line with ellipsis */}
+                <div className="h-5 flex items-center justify-center px-8">
                   <AnimatePresence>
                     {subtitleText && (
                       <motion.p
@@ -944,7 +1127,7 @@ export function ConversationalCommerce() {
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.25 }}
-                        className="text-gray-400 text-sm font-light max-w-md leading-relaxed text-center"
+                        className="text-gray-400 text-sm font-light max-w-md text-center truncate"
                       >
                         &ldquo;{subtitleText}&rdquo;
                       </motion.p>
@@ -1025,7 +1208,7 @@ export function ConversationalCommerce() {
                   </div>
                 </div>
 
-                {/* Subtitle — fixed height so no layout shift */}
+                {/* Subtitle — single line with ellipsis truncation */}
                 <div className="h-8 flex items-center px-14">
                   <AnimatePresence>
                     {subtitleText && (
@@ -1034,7 +1217,7 @@ export function ConversationalCommerce() {
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.25 }}
-                        className="text-gray-400 text-sm font-light leading-relaxed"
+                        className="text-gray-400 text-sm font-light truncate w-full"
                       >
                         &ldquo;{subtitleText}&rdquo;
                       </motion.p>
@@ -1046,12 +1229,72 @@ export function ConversationalCommerce() {
                   {/* Product Cards */}
                   <div className="flex gap-6 overflow-x-auto hide-scrollbar scroll-smooth pb-4 px-14">
                     {mcpToolResult.map((uiResource: any, index: number) => {
-                      // If there's only 1 card, show it wider (likely a detail view)
                       const isSingleCard = mcpToolResult.length === 1;
-
                       const width = isSingleCard ? "100%" : 280;
                       const height = isSingleCard ? "75vh" : 400;
 
+                      // Text fallback card (from search_global_products)
+                      if (uiResource._isTextFallback) {
+                        let product: any = {};
+                        try { product = JSON.parse(uiResource.text); } catch { /* */ }
+                        const title = product.title || "Product";
+                        // search_global_products: priceRange.min.amount (cents), priceRange.min.currency
+                        const rawPrice = product.priceRange?.min?.amount || product.priceRange?.minVariantPrice?.amount || product.price_range?.min || product.price || "";
+                        const priceNum = typeof rawPrice === "number" ? rawPrice : parseInt(rawPrice, 10);
+                        const price = !isNaN(priceNum) && priceNum > 0 ? (priceNum >= 100 ? (priceNum / 100).toFixed(2) : priceNum.toString()) : rawPrice;
+                        const currency = product.priceRange?.min?.currency || product.priceRange?.minVariantPrice?.currencyCode || product.price_range?.currency || "USD";
+                        const description = product.description || product.uniqueSellingPoint || "";
+                        // search_global_products: lookupUrl or variants[0].variantUrl
+                        const url = product.lookupUrl || product.variants?.[0]?.variantUrl || product.url || product.onlineStoreUrl || "#";
+                        // search_global_products: media[0].url
+                        const image = product.media?.[0]?.url || product.featuredImage?.url || product.image?.src || product.images?.[0]?.src || null;
+                        // search_global_products: variants[0].shop.name
+                        const vendor = product.variants?.[0]?.shop?.name || product.vendor || product.shop_name || "";
+
+                        return (
+                          <motion.div
+                            key={index}
+                            initial={{ opacity: 0, y: 20, filter: "blur(8px)" }}
+                            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                            transition={{ duration: 0.5, delay: index * 0.1, ease: "easeOut" }}
+                            className="flex-shrink-0 transition-transform hover:scale-105"
+                            style={{ width: typeof width === "number" ? `${width}px` : width, minHeight: "200px" }}
+                          >
+                            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden h-full flex flex-col">
+                              {image && (
+                                <div className="w-full h-40 bg-gray-50 overflow-hidden">
+                                  <img src={image} alt={title} className="w-full h-full object-cover" />
+                                </div>
+                              )}
+                              <div className="p-4 flex flex-col flex-1">
+                                {vendor && <p className="text-xs text-gray-400 mb-1">{vendor}</p>}
+                                <h3 className="font-medium text-sm text-gray-900 line-clamp-2 mb-1">{title}</h3>
+                                {description && <p className="text-xs text-gray-500 line-clamp-2 mb-2">{description}</p>}
+                                <div className="mt-auto flex items-center justify-between">
+                                  {price && <span className="text-lg font-semibold text-gray-900">{currency === "USD" ? "$" : currency}{price}</span>}
+                                  <button
+                                    onClick={() => {
+                                      if (url !== "#") {
+                                        runPaymentPipeline(
+                                          { title, price: typeof price === "string" ? price : String(price), vendor: vendor || "Store", image: image || undefined },
+                                          { checkoutUrl: url }
+                                        );
+                                      } else {
+                                        conversation.sendUserMessage(`Tell me more about ${title}`);
+                                      }
+                                    }}
+                                    className="text-xs bg-black text-white px-4 py-1.5 rounded-full hover:bg-gray-800 transition-colors"
+                                  >
+                                    {url !== "#" ? "Buy Now" : "Details"}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </motion.div>
+                        );
+                      }
+
+                      // MCP UI resource card (from Allbirds / Shopify Storefront MCP)
                       return (
                         <motion.div
                           key={index}
@@ -1094,7 +1337,6 @@ export function ConversationalCommerce() {
                                   (result.type === "resource" &&
                                     result.payload?.resource)
                                 ) {
-                                  // Navigate to full-page detail view
                                   const resource =
                                     result.payload?.resource || result.payload;
                                   if (
@@ -1111,7 +1353,6 @@ export function ConversationalCommerce() {
                                   }
                                 }
 
-                                // Handle other action types
                                 switch (result.type) {
                                   case "prompt":
                                     conversation.sendUserMessage(
@@ -1126,10 +1367,9 @@ export function ConversationalCommerce() {
                                     ) {
                                       const url = result.payload.params?.url;
                                       if (url) {
-                                        window.open(
-                                          url,
-                                          "_blank",
-                                          "noopener,noreferrer"
+                                        runPaymentPipeline(
+                                          { title: result.payload.params?.title || "Item", price: result.payload.params?.price || "", vendor: result.payload.params?.vendor || "Store" },
+                                          { checkoutUrl: url, autoConfirm: true }
                                         );
                                       }
                                     } else if (
@@ -1143,12 +1383,10 @@ export function ConversationalCommerce() {
                                     break;
 
                                   case "link":
-                                    // Check if this is a product detail link
                                     if (
                                       result.payload.url &&
                                       result.payload.url.includes("/products/")
                                     ) {
-                                      // This might be a detail page - check if we have a resource
                                       if (result.payload.resource) {
                                         const resourceParam =
                                           encodeURIComponent(
@@ -1160,7 +1398,6 @@ export function ConversationalCommerce() {
                                           `/product/${Date.now()}?resource=${resourceParam}`
                                         );
                                       } else {
-                                        // Open external product page
                                         window.open(
                                           result.payload.url,
                                           "_blank",
@@ -1182,7 +1419,6 @@ export function ConversationalCommerce() {
                                         "view_details" ||
                                       result.payload.intent === "detail"
                                     ) {
-                                      // Check if there's a detail resource in the payload
                                       if (result.payload.resource) {
                                         const resourceParam =
                                           encodeURIComponent(
@@ -1194,7 +1430,6 @@ export function ConversationalCommerce() {
                                           `/product/${Date.now()}?resource=${resourceParam}`
                                         );
                                       } else {
-                                        // Fall back to prompting for details
                                         const intentPrompt =
                                           result.payload.prompt ||
                                           `Show me details for this product`;
@@ -1292,6 +1527,294 @@ export function ConversationalCommerce() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
                 Paid with Visa
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Payment Pipeline Modal */}
+      <AnimatePresence>
+        {checkoutState.active && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: 20 }}
+              transition={{ duration: 0.4, ease: "easeOut" }}
+              className="bg-white rounded-3xl shadow-2xl max-w-sm w-full mx-4 overflow-hidden"
+            >
+              <AnimatePresence mode="wait">
+                {/* Phase 1: Checkout Summary */}
+                {checkoutState.step === "checkout" && checkoutState.product && (
+                  <motion.div
+                    key="checkout-form"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0, x: -30 }}
+                    transition={{ duration: 0.3 }}
+                    className="p-6"
+                  >
+                    <div className="flex items-center justify-between mb-5">
+                      <h3 className="text-sm font-medium text-gray-900 uppercase tracking-wider">Checkout</h3>
+                      <button onClick={() => { if (autoConfirmTimerRef.current) clearTimeout(autoConfirmTimerRef.current); setCheckoutState({ active: false, step: "checkout", product: null }); }} className="text-gray-400 hover:text-gray-600">
+                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                      </button>
+                    </div>
+
+                    {/* Product */}
+                    <div className="flex items-start gap-4 mb-5 pb-5 border-b border-gray-100">
+                      {checkoutState.product.image ? (
+                        <img src={checkoutState.product.image} alt="" className="w-16 h-16 rounded-xl object-cover bg-gray-100" />
+                      ) : (
+                        <div className="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center">
+                          <svg className="w-6 h-6 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg>
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs text-gray-400">{checkoutState.product.vendor}</p>
+                        <p className="font-medium text-gray-900 text-sm">{checkoutState.product.title}</p>
+                        <p className="text-lg font-semibold text-gray-900 mt-0.5">${checkoutState.product.price}</p>
+                      </div>
+                    </div>
+
+                    {/* Shipping */}
+                    <div className="mb-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <svg className="w-3.5 h-3.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" /></svg>
+                        <span className="text-xs font-medium text-gray-500 uppercase tracking-wider">Ship to</span>
+                      </div>
+                      <p className="text-sm text-gray-700 pl-5.5 ml-0.5">450 Serra Mall, Stanford, CA 94305</p>
+                    </div>
+
+                    {/* Payment Method */}
+                    <div className="mb-6">
+                      <div className="flex items-center gap-2 mb-2">
+                        <svg className="w-3.5 h-3.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" /></svg>
+                        <span className="text-xs font-medium text-gray-500 uppercase tracking-wider">Payment</span>
+                      </div>
+                      <div className="flex items-center gap-2 pl-5.5 ml-0.5">
+                        <div className="bg-[#5A31F4] text-white text-[9px] font-bold px-1.5 py-0.5 rounded">SHOP</div>
+                        <span className="text-sm text-gray-700">Shop Pay</span>
+                      </div>
+                    </div>
+
+                    {/* Total */}
+                    <div className="flex justify-between items-center py-3 border-t border-gray-100 mb-5">
+                      <span className="text-sm text-gray-500">Total</span>
+                      <span className="text-xl font-semibold text-gray-900">${checkoutState.product.price}</span>
+                    </div>
+
+                    {/* Pay Button */}
+                    <button
+                      onClick={() => runPaymentProcessing(checkoutState.product!)}
+                      className="w-full bg-[#5A31F4] hover:bg-[#4925d1] text-white font-medium py-3.5 rounded-2xl transition-colors flex items-center justify-center gap-2"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
+                      Pay with Shop Pay
+                    </button>
+
+                    <div className="flex items-center justify-center gap-1.5 mt-3">
+                      <svg className="w-3 h-3 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                      <span className="text-[10px] text-gray-400">Secured by Shopify Checkout</span>
+                    </div>
+                  </motion.div>
+                )}
+
+                {/* Phase 2: Processing Steps */}
+                {checkoutState.step !== "checkout" && checkoutState.step !== "complete" && checkoutState.product && (
+                  <motion.div
+                    key="processing"
+                    initial={{ opacity: 0, x: 30 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.3 }}
+                    className="p-8"
+                  >
+                    <div className="text-center mb-6">
+                      <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">{checkoutState.product.vendor}</p>
+                      <h3 className="text-lg font-medium text-gray-900">{checkoutState.product.title}</h3>
+                      {checkoutState.product.price && <p className="text-2xl font-light text-gray-900 mt-1">${checkoutState.product.price}</p>}
+                    </div>
+
+                    <div className="space-y-3">
+                      {[
+                        { key: "verifying", label: "Verifying item availability" },
+                        { key: "creating", label: "Creating secure checkout" },
+                        { key: "processing", label: "Processing via Shop Pay" },
+                        { key: "confirming", label: "Confirming with merchant" },
+                      ].map((s, idx) => {
+                        const stepOrder = ["verifying", "creating", "processing", "confirming", "complete"];
+                        const currentIdx = stepOrder.indexOf(checkoutState.step);
+                        const thisIdx = stepOrder.indexOf(s.key);
+                        const isActive = thisIdx === currentIdx;
+                        const isDone = thisIdx < currentIdx;
+                        const isPending = thisIdx > currentIdx;
+
+                        return (
+                          <motion.div
+                            key={s.key}
+                            initial={{ opacity: 0, x: -10 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ delay: idx * 0.1 }}
+                            className={cn(
+                              "flex items-center gap-3 py-2 px-3 rounded-xl transition-all duration-300",
+                              isActive && "bg-gray-50",
+                              isDone && "opacity-60"
+                            )}
+                          >
+                            <div className={cn(
+                              "w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 transition-all duration-500",
+                              isDone && "bg-green-500",
+                              isActive && "bg-black",
+                              isPending && "bg-gray-200"
+                            )}>
+                              {isDone ? (
+                                <svg className="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                </svg>
+                              ) : isActive ? (
+                                <motion.div
+                                  animate={{ rotate: 360 }}
+                                  transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+                                  className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full"
+                                />
+                              ) : (
+                                <div className="w-2 h-2 bg-gray-400 rounded-full" />
+                              )}
+                            </div>
+                            <span className={cn(
+                              "text-sm transition-colors duration-300",
+                              isActive && "text-gray-900 font-medium",
+                              isDone && "text-gray-500",
+                              isPending && "text-gray-400"
+                            )}>
+                              {s.label}
+                            </span>
+                          </motion.div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-center gap-1.5 mt-6 pt-4 border-t border-gray-100">
+                      <div className="bg-[#5A31F4] text-white text-[8px] font-bold px-1.5 py-0.5 rounded">SHOP</div>
+                      <span className="text-[10px] text-gray-400">Secured by Shop Pay</span>
+                    </div>
+                  </motion.div>
+                )}
+
+                {/* Phase 3: Complete */}
+                {checkoutState.step === "complete" && checkoutState.product && (
+                  <motion.div
+                    key="complete"
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.4 }}
+                    className="p-8"
+                  >
+                    <div className="text-center">
+                      <motion.div
+                        initial={{ scale: 0 }}
+                        animate={{ scale: 1 }}
+                        transition={{ type: "spring", damping: 10, stiffness: 200 }}
+                        className="w-16 h-16 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-4"
+                      >
+                        <svg className="w-8 h-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                          <motion.path initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 0.2, duration: 0.4 }} strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                      </motion.div>
+                      <p className="text-lg font-medium text-gray-900">Order Confirmed</p>
+                      <p className="text-sm text-gray-500 mt-1">{checkoutState.product.title}</p>
+                      <p className="text-xl font-semibold text-gray-900 mt-2">${checkoutState.product.price}</p>
+                      <div className="mt-4 flex items-center justify-center gap-2 text-xs text-gray-400">
+                        <div className="bg-[#5A31F4] text-white text-[8px] font-bold px-1.5 py-0.5 rounded">SHOP</div>
+                        <span>Paid with Shop Pay</span>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Orders Panel */}
+      <AnimatePresence>
+        {showOrders && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-sm"
+            onClick={() => setShowOrders(false)}
+          >
+            <motion.div
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 300 }}
+              className="bg-white w-full max-w-sm h-full shadow-2xl overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <h2 className="text-lg font-medium text-gray-900">Orders</h2>
+                  <button onClick={() => setShowOrders(false)} className="text-gray-400 hover:text-gray-600">
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                  </button>
+                </div>
+
+                {orders.length === 0 ? (
+                  <div className="text-center py-16">
+                    <svg className="w-12 h-12 text-gray-200 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
+                    </svg>
+                    <p className="text-gray-400 text-sm">No orders yet</p>
+                    <p className="text-gray-300 text-xs mt-1">Your purchases will appear here</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {orders.map((order) => (
+                      <motion.div
+                        key={order.id}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="flex items-start gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100"
+                      >
+                        {order.image ? (
+                          <img src={order.image} alt="" className="w-12 h-12 rounded-lg object-cover bg-gray-200" />
+                        ) : (
+                          <div className="w-12 h-12 rounded-lg bg-gray-200 flex items-center justify-center flex-shrink-0">
+                            <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
+                            </svg>
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-gray-900 truncate">{order.title}</p>
+                          <p className="text-xs text-gray-400">{order.vendor}</p>
+                          <div className="flex items-center justify-between mt-1.5">
+                            <span className="text-sm font-semibold text-gray-900">${order.price}</span>
+                            <span className="text-[10px] text-gray-400">
+                              {new Date(order.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 mt-0.5">
+                          <svg className="w-3 h-3 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                )}
               </div>
             </motion.div>
           </motion.div>
