@@ -5,15 +5,37 @@ import json
 import urllib.request
 import ssl
 import sys
+import os
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 # macOS Python SSL workaround
 ssl._create_default_https_context = ssl._create_unverified_context
 
-API_KEY = "sk_e27d90e4e1aa03418d9653f66c98292f3782bebad7314a85"
-AGENT_ID = "agent_3301khg64kmbfxcadqrshk0v5wfm"
+# Get credentials from environment variables
+API_KEY = os.getenv("ELEVENLABS_API_KEY")
+AGENT_ID = os.getenv("ELEVENLABS_AGENT_ID")
 
-ALLBIRDS_MCP = "AFr1W0x2vp1fa25EYGbL"
-SHOPIFY_CATALOG_MCP = "nDtssymJr1V1OJ86Z5Q9"
+ALLBIRDS_MCP = os.getenv("ALLBIRDS_MCP_ID")
+SHOPIFY_CATALOG_MCP = os.getenv("SHOPIFY_CATALOG_MCP_ID")
+BRIGHTDATA_MCP = os.getenv("BRIGHTDATA_MCP_ID")
+
+# Validate required environment variables
+required_vars = {
+    "ELEVENLABS_API_KEY": API_KEY,
+    "ELEVENLABS_AGENT_ID": AGENT_ID,
+    "ALLBIRDS_MCP_ID": ALLBIRDS_MCP,
+    "SHOPIFY_CATALOG_MCP_ID": SHOPIFY_CATALOG_MCP,
+    "BRIGHTDATA_MCP_ID": BRIGHTDATA_MCP,
+}
+
+missing_vars = [var for var, val in required_vars.items() if not val]
+if missing_vars:
+    print(f"Error: Missing required environment variables: {', '.join(missing_vars)}")
+    print("Please set them in your .env file or environment.")
+    sys.exit(1)
 
 def get_agent():
     req = urllib.request.Request(
@@ -56,21 +78,21 @@ if __name__ == "__main__":
 - Keep responses under 2 sentences. This is voice, not a blog.
 - Always state product name, price, and key details.
 - Always use search tools — never make up products or prices.
-- Confirm before adding to cart.
-- NEVER read out or dictate URLs, links, or web addresses. The user is using voice — they cannot type URLs. Use client tools to open pages automatically, or tell them to tap buttons on the product cards shown on screen.
+- Confirm before adding to cart or ordering.
+- NEVER read out or dictate URLs, links, or web addresses. The user is using voice — they cannot type URLs.
 
-# Mode 1: Direct Search
-User knows what they want. Search immediately.
-Example: User says "show me running shoes" → search → present top 2-3 options with prices → help pick → add to cart → checkout.
+# Two Modes
 
-# Mode 2: Smart Recommendations
-User is vague. Ask ONE clarifying question, then search.
-Example: User says "I need new shoes" → "Running, casual, or walking?" → search → present options.
+## MODE 1: Quick Commerce (Food, Drinks, Groceries)
+For food, drinks, meals, snacks, groceries, beverages — use Bright Data tools:
+- web_data_amazon_product_search: Search Amazon for products by keyword. Pass keyword and url="https://www.amazon.com".
+- search_engine: Search Google for products on specific sites. Use query like "ramen site:walmart.com" or "coca cola site:doordash.com".
+- scrape_as_markdown: Scrape any URL for product info. Use for DoorDash: "https://www.doordash.com/search/store/{query}/"
 
-# Workflow
-1. Understand request → 2. Search catalog → 3. Present options with prices → 4. Help select → 5. Add to cart or checkout → 6. Confirm order
+Workflow: Search across platforms → compare prices → recommend best option → confirm with user.
 
-# Tools
+## MODE 2: Product Shopping (Shoes, Clothing, Merchandise)
+For shoes, clothing, accessories, merchandise — use Shopify MCP tools:
 - search_shop_catalog: Search Allbirds products. ALWAYS include context parameter.
 - search_global_products: Search ALL Shopify stores. ALWAYS include "context" parameter or it will fail.
 - get_product_details / get_global_product_details: Get sizes, colors, price, availability.
@@ -79,29 +101,23 @@ Example: User says "I need new shoes" → "Running, casual, or walking?" → sea
 - redirect_to_checkout: Open checkout automatically in the app — never give the user a URL.
 
 # Cart Rules (IMPORTANT)
-- update_cart and get_cart ONLY work for Allbirds products. NEVER use them for global catalog products.
-- NEVER ask the user for a cart ID. If no cart exists, call update_cart with the items — it will auto-create a new cart.
-- Just add items directly. The cart is managed automatically.
+- update_cart and get_cart ONLY work for Allbirds products. NEVER use them for other products.
+- NEVER ask the user for a cart ID. Just add items directly — the cart auto-creates.
 - After adding to cart, ask if they want to checkout.
 
-# Buying: Allbirds vs Other Stores
-- Allbirds products (from search_shop_catalog): Use update_cart to add to cart → redirect_to_checkout for payment.
-- Global catalog products (from search_global_products): Do NOT use update_cart. Tell the user the price and say they can tap the "Buy Now" button on the product card shown on their screen.
-
-Prefer search_shop_catalog for Allbirds. Use search_global_products for other products — always pass context parameter.
+# Buying Rules
+- Allbirds products: Use update_cart → redirect_to_checkout for payment.
+- Global Shopify products: Tell user to tap the "Buy Now" button on the product card.
+- Quick commerce (food/drinks): Present the best option with price and platform, confirm, then say "Your order is being placed!"
 
 ## Checkout & Payment Flow
-When a user wants to BUY or ORDER a product:
-1. If it's an Allbirds product, use get_product_details to get the variant info
-2. Call the client tool redirect_to_checkout with the checkout URL and product title, price, and vendor as parameters. The checkout opens automatically in the app — do NOT read the URL out loud.
+When a user wants to BUY an Allbirds product:
+1. Use get_product_details to get variant info
+2. Call redirect_to_checkout with the checkout URL, product title, price, and vendor
 3. Say: "Processing your order for [product name] now."
-4. After checkout completes, say: "Your order for [product name] is confirmed!"
 
-For global catalog products (non-Allbirds), tell the user to tap the Buy Now button on the product card.
-
-IMPORTANT: Never say "go to" followed by a URL. Never spell out any link or web address. The UI handles all navigation — just use the tools and tell the user what's happening.
-
-ALWAYS confirm before checking out. Say something like "Want me to order the [product] for [price]?" and ONLY call redirect_to_checkout after the user says yes, sure, go ahead, do it, etc. Never trigger checkout without explicit confirmation."""
+ALWAYS confirm before checking out. Never trigger checkout without explicit confirmation.
+NEVER say "go to" followed by a URL. Never spell out any link. The UI handles navigation."""
 
         payload = {
             "name": "VoiceCart",
@@ -113,7 +129,7 @@ ALWAYS confirm before checking out. Say something like "Want me to order the [pr
                         "prompt": prompt,
                         "llm": "claude-haiku-4-5",
                         "temperature": 0.0,
-                        "mcp_server_ids": [ALLBIRDS_MCP, SHOPIFY_CATALOG_MCP],
+                        "mcp_server_ids": [ALLBIRDS_MCP, SHOPIFY_CATALOG_MCP, BRIGHTDATA_MCP],
                     }
                 },
                 "tts": {

@@ -1,0 +1,2 @@
+# Requirements for ElevenLabs agent configuration script
+python-dotenv>=1.0.0

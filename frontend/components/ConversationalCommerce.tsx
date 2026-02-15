@@ -584,19 +584,22 @@ export function ConversationalCommerce() {
         return;
       }
 
-      // 2. Fallback: parse text results for product data (search_global_products returns text-only)
+      // 2. Fallback: parse text results for product data
       const textResults = results.filter((r: any) => r.type === "text");
       if (textResults.length > 0) {
         for (const tr of textResults) {
           try {
             const parsed = JSON.parse(tr.text);
-            const products = parsed.products || parsed.offers || parsed.results || [];
+            // Handle both array responses (Bright Data) and object responses (Shopify)
+            const products = Array.isArray(parsed)
+              ? parsed
+              : (parsed.products || parsed.offers || parsed.results || parsed.organic || []);
             if (products.length > 0) {
-              console.log(`✅ Parsed ${products.length} products from text`);
+              console.log(`✅ Parsed ${products.length} products from text (${toolName})`);
               const syntheticResources = products.slice(0, 6).map((p: any) => ({
-                uri: `ui://product/${p.product_id || p.id || p.title}`,
+                uri: `ui://product/${p.product_id || p.id || p.asin || p.title || "item"}`,
                 mimeType: "application/json",
-                text: JSON.stringify(p),
+                text: JSON.stringify({ ...p, _source_tool: toolName }),
                 _isTextFallback: true,
               }));
               setMcpToolResult(syntheticResources);
@@ -1257,23 +1260,32 @@ export function ConversationalCommerce() {
                       const width = isSingleCard ? "100%" : 280;
                       const height = isSingleCard ? "75vh" : 400;
 
-                      // Text fallback card (from search_global_products)
+                      // Text fallback card (Shopify global or Bright Data results)
                       if (uiResource._isTextFallback) {
                         let product: any = {};
                         try { product = JSON.parse(uiResource.text); } catch { /* */ }
-                        const title = product.title || "Product";
-                        // search_global_products: priceRange.min.amount (cents), priceRange.min.currency
-                        const rawPrice = product.priceRange?.min?.amount || product.priceRange?.minVariantPrice?.amount || product.price_range?.min || product.price || "";
-                        const priceNum = typeof rawPrice === "number" ? rawPrice : parseInt(rawPrice, 10);
-                        const price = !isNaN(priceNum) && priceNum > 0 ? (priceNum >= 100 ? (priceNum / 100).toFixed(2) : priceNum.toString()) : rawPrice;
-                        const currency = product.priceRange?.min?.currency || product.priceRange?.minVariantPrice?.currencyCode || product.price_range?.currency || "USD";
-                        const description = product.description || product.uniqueSellingPoint || "";
-                        // search_global_products: lookupUrl or variants[0].variantUrl
-                        const url = product.lookupUrl || product.variants?.[0]?.variantUrl || product.url || product.onlineStoreUrl || "#";
-                        // search_global_products: media[0].url
-                        const image = product.media?.[0]?.url || product.featuredImage?.url || product.image?.src || product.images?.[0]?.src || null;
-                        // search_global_products: variants[0].shop.name
-                        const vendor = product.variants?.[0]?.shop?.name || product.vendor || product.shop_name || "";
+                        const title = product.title || product.name || "Product";
+                        // Price: Shopify nested format OR Bright Data direct price
+                        const rawPrice = product.priceRange?.min?.amount || product.priceRange?.minVariantPrice?.amount
+                          || product.price_range?.min || product.price || product.final_price || "";
+                        const priceNum = typeof rawPrice === "number" ? rawPrice : parseFloat(String(rawPrice).replace(/[^0-9.]/g, ""));
+                        const price = !isNaN(priceNum) && priceNum > 0 ? (priceNum >= 100 ? (priceNum / 100).toFixed(2) : priceNum.toFixed(2)) : rawPrice;
+                        const currency = product.priceRange?.min?.currency || product.priceRange?.minVariantPrice?.currencyCode
+                          || product.price_range?.currency || product.currency || "USD";
+                        const description = product.description || product.uniqueSellingPoint || product.snippet || "";
+                        // URL: Shopify format OR Bright Data direct url/link
+                        const url = product.lookupUrl || product.variants?.[0]?.variantUrl || product.url
+                          || product.link || product.onlineStoreUrl || product.product_url || "#";
+                        // Image: Shopify format OR Bright Data direct image/thumbnail
+                        const image = product.media?.[0]?.url || product.featuredImage?.url || product.image?.src
+                          || product.images?.[0]?.src || (typeof product.image === "string" ? product.image : null)
+                          || product.thumbnail || null;
+                        // Vendor: Shopify format OR Bright Data brand/source
+                        const sourceTool = product._source_tool || "";
+                        const vendor = product.variants?.[0]?.shop?.name || product.vendor || product.brand
+                          || product.shop_name || product.source || product.seller_name
+                          || (sourceTool.includes("amazon") ? "Amazon" : "")
+                          || "";
 
                         return (
                           <motion.div
@@ -1291,7 +1303,10 @@ export function ConversationalCommerce() {
                                 </div>
                               )}
                               <div className="p-4 flex flex-col flex-1">
-                                {vendor && <p className="text-xs text-gray-400 mb-1">{vendor}</p>}
+                                <div className="flex items-center justify-between mb-1">
+                                  {vendor && <p className="text-xs text-gray-400">{vendor}</p>}
+                                  {product.rating && <p className="text-xs text-gray-400">{product.rating}★</p>}
+                                </div>
                                 <h3 className="font-medium text-sm text-gray-900 line-clamp-2 mb-1">{title}</h3>
                                 {description && <p className="text-xs text-gray-500 line-clamp-2 mb-2">{description}</p>}
                                 <div className="mt-auto flex items-center justify-between">
