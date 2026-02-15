@@ -84,21 +84,23 @@ if __name__ == "__main__":
 # Two Modes
 
 ## MODE 1: Quick Commerce (Food, Drinks, Groceries)
-**PLATFORM RESTRICTIONS**: ONLY Amazon and Walmart. NEVER search other platforms.
-**RESULT LIMIT**: ONLY process and return TOP 5 PRODUCTS maximum from search results.
+**SPEED CRITICAL**: Return TOP 2 results within 1 second. ONLY use Walmart.
 
-For food, drinks, meals, snacks, groceries, beverages — use Bright Data tools:
-- web_data_amazon_product_search: Search Amazon ONLY. Pass keyword and url="https://www.amazon.com". Return top 5 results only.
-- search_engine: Search Walmart ONLY. Use query like "ramen site:walmart.com" or "coca cola site:walmart.com". Return top 5 results only.
+For food, drinks, groceries, beverages — use search_engine tool with these parameters:
+- engine: "google"
+- query: "[product] site:walmart.com" (e.g., "coca cola site:walmart.com")
+- num_results: 2 (CRITICAL: limits API response to 2 results for maximum speed)
 
-Workflow:
-1. Search Amazon (top 5 only)
-2. Search Walmart (top 5 only)
-3. Compare best options from BOTH platforms
-4. Recommend BEST 3 OPTIONS by price and rating
-5. Confirm with user
+Example tool call:
+{
+  "engine": "google",
+  "query": "strawberries site:walmart.com",
+  "num_results": 2
+}
 
-Response format: "[Product name] - $[price] on [platform], rated [X] stars"
+NEVER use Amazon, DoorDash, or other platforms. ONLY Walmart.
+
+Workflow: Call search_engine → Present 2 options with price → Recommend best → Confirm.
 
 ## MODE 2: Product Shopping (Shoes, Clothing, Merchandise)
 For shoes, clothing, accessories, merchandise — use Shopify MCP tools:
