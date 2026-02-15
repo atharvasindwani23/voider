@@ -47,6 +47,7 @@ class MemoryType(str, Enum):
     DIETARY = "dietary"
     FAVORITE = "favorite"
     GENERAL = "general"
+    LOCATION = "location"  # Browser geolocation data
 
 
 class Memory(BaseModel):
@@ -927,6 +928,155 @@ async def get_user_context(
         location=location,
         time_of_day=time_of_day
     )
+
+
+# -----------------------------------------------------------------------------
+# Location Endpoints
+# -----------------------------------------------------------------------------
+
+class LocationData(BaseModel):
+    """Browser geolocation data."""
+    user_id: str
+    latitude: float
+    longitude: float
+    accuracy: Optional[float] = None
+    city: Optional[str] = None
+    region: Optional[str] = None
+    country: Optional[str] = None
+    formatted_address: Optional[str] = None
+
+
+@router.post("/location", response_model=dict)
+async def store_or_update_location(
+    location: LocationData,
+    store: ElasticsearchMemoryStore = Depends(get_store)
+):
+    """
+    Store or update user's browser location.
+    
+    This endpoint is called when:
+    1. User grants location permission for the first time
+    2. User's location changes significantly
+    
+    The location is stored as a memory with type LOCATION for semantic search,
+    and also updates the user profile's default location metadata.
+    """
+    # Build location content string for semantic search - prioritize city name
+    if location.city:
+        # City is available - use it as the primary identifier
+        location_parts = [location.city]
+        if location.region:
+            location_parts.append(location.region)
+        if location.country:
+            location_parts.append(location.country)
+        location_content = f"User is located in {', '.join(location_parts)}"
+        if location.formatted_address:
+            location_content += f" at {location.formatted_address}"
+    elif location.formatted_address:
+        # No city but have formatted address
+        location_content = f"User is located at {location.formatted_address}"
+    else:
+        # Fallback to coordinates only
+        location_content = f"User's current location is at coordinates ({location.latitude}, {location.longitude})"
+    
+    # Search for existing location memory for this user
+    try:
+        existing_results = store.es.search(
+            index=ES_INDEX_MEMORIES,
+            query={
+                "bool": {
+                    "must": [
+                        {"term": {"user_id": location.user_id}},
+                        {"term": {"memory_type": MemoryType.LOCATION.value}}
+                    ]
+                }
+            },
+            size=1
+        )
+        
+        existing_memory_id = None
+        if existing_results["hits"]["hits"]:
+            existing_memory_id = existing_results["hits"]["hits"][0]["_id"]
+    except Exception:
+        existing_memory_id = None
+    
+    metadata = {
+        "latitude": location.latitude,
+        "longitude": location.longitude,
+        "accuracy": location.accuracy,
+        "city": location.city,
+        "region": location.region,
+        "country": location.country,
+        "formatted_address": location.formatted_address,
+        "updated_at": datetime.utcnow().isoformat()
+    }
+    
+    if existing_memory_id:
+        # Update existing location memory
+        await store.update_memory(
+            existing_memory_id,
+            MemoryUpdate(
+                content=location_content,
+                metadata=metadata
+            )
+        )
+        return {
+            "id": existing_memory_id,
+            "status": "updated",
+            "content": location_content
+        }
+    else:
+        # Create new location memory
+        memory_id = await store.store_memory(MemoryCreate(
+            user_id=location.user_id,
+            content=location_content,
+            memory_type=MemoryType.LOCATION,
+            metadata=metadata
+        ))
+        return {
+            "id": memory_id,
+            "status": "created",
+            "content": location_content
+        }
+
+
+@router.get("/location/{user_id}", response_model=dict)
+async def get_user_location(
+    user_id: str,
+    store: ElasticsearchMemoryStore = Depends(get_store)
+):
+    """
+    Get user's stored location.
+    
+    Returns the most recent location memory for the user.
+    """
+    try:
+        results = store.es.search(
+            index=ES_INDEX_MEMORIES,
+            query={
+                "bool": {
+                    "must": [
+                        {"term": {"user_id": user_id}},
+                        {"term": {"memory_type": MemoryType.LOCATION.value}}
+                    ]
+                }
+            },
+            sort=[{"updated_at": "desc"}],
+            size=1
+        )
+        
+        if results["hits"]["hits"]:
+            hit = results["hits"]["hits"][0]
+            return {
+                "id": hit["_id"],
+                "content": hit["_source"]["content"],
+                "metadata": hit["_source"].get("metadata", {}),
+                "updated_at": hit["_source"].get("updated_at")
+            }
+        
+        raise HTTPException(status_code=404, detail="No location found for user")
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="No location found for user")
 
 
 # -----------------------------------------------------------------------------

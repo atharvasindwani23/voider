@@ -16,7 +16,6 @@ load_dotenv()
 
 # Import routers
 from memory import router as memory_router
-from web_search import router as search_router
 
 
 @asynccontextmanager
@@ -47,7 +46,6 @@ app.add_middleware(
 
 # Include routers
 app.include_router(memory_router)
-app.include_router(search_router)
 
 
 @app.get("/")

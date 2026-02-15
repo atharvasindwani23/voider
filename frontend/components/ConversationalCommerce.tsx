@@ -19,6 +19,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import {
+  useGeolocation,
+  getStoredLocationPermission,
+  setStoredLocationPermission,
+  getStoredLocation,
+  setStoredLocation,
+  type GeolocationPosition,
+} from "@/hooks/use-geolocation";
 
 async function requestMicrophonePermission(): Promise<MediaStream | null> {
   try {
@@ -38,6 +46,97 @@ async function checkEnvironment() {
   } catch (error) {
     console.error("Error checking environment:", error);
     return null;
+  }
+}
+
+// Generate or retrieve a persistent user ID
+function getUserId(): string {
+  if (typeof window === "undefined") return "anonymous";
+  let userId = localStorage.getItem("voiceCartUserId");
+  if (!userId) {
+    userId = `user_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    localStorage.setItem("voiceCartUserId", userId);
+  }
+  return userId;
+}
+
+// Store location in backend memory
+async function storeLocationInMemory(
+  position: GeolocationPosition,
+  userId: string
+): Promise<void> {
+  try {
+    // Try to get reverse geocoding info (optional enhancement)
+    let locationInfo: {
+      city?: string;
+      region?: string;
+      country?: string;
+      formatted_address?: string;
+    } = {};
+
+    // Attempt reverse geocoding using a free service
+    try {
+      // Use zoom=18 for street-level accuracy, addressdetails=1 for full breakdown
+      const geocodeResponse = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${position.latitude}&lon=${position.longitude}&zoom=18&addressdetails=1`,
+        {
+          headers: {
+            "User-Agent": "VoiceCart/1.0",
+          },
+        }
+      );
+      if (geocodeResponse.ok) {
+        const geocodeData = await geocodeResponse.json();
+        const addr = geocodeData.address || {};
+        
+        // Try multiple fields for city name (Nominatim uses different fields depending on location)
+        const city = addr.city || addr.town || addr.village || addr.municipality || 
+                     addr.suburb || addr.neighbourhood || addr.hamlet || addr.locality;
+        
+        // Build a cleaner formatted address
+        const addressParts = [
+          addr.house_number,
+          addr.road || addr.street,
+          city,
+          addr.state,
+          addr.postcode,
+        ].filter(Boolean);
+        
+        locationInfo = {
+          city: city,
+          region: addr.state,
+          country: addr.country,
+          formatted_address: addressParts.length > 0 ? addressParts.join(", ") : geocodeData.display_name,
+        };
+        
+        console.log("Geocoded location:", locationInfo);
+      }
+    } catch (geocodeError) {
+      console.log("Reverse geocoding failed, storing coordinates only:", geocodeError);
+    }
+
+    const response = await fetch("/api/location", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        user_id: userId,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracy: position.accuracy,
+        ...locationInfo,
+      }),
+    });
+
+    if (!response.ok) {
+      console.error("Failed to store location in memory:", await response.text());
+    } else {
+      const data = await response.json();
+      console.log("Location stored in memory:", data);
+    }
+  } catch (error) {
+    console.error("Error storing location in memory:", error);
   }
 }
 
@@ -96,6 +195,84 @@ export function ConversationalCommerce() {
   const [isMuted, setIsMuted] = useState(false);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const [subtitleText, setSubtitleText] = useState("");
+
+  // Location state
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [locationRequested, setLocationRequested] = useState(false);
+  const userIdRef = useRef<string>("");
+
+  // Initialize user ID
+  useEffect(() => {
+    userIdRef.current = getUserId();
+  }, []);
+
+  // Handle location changes - store in backend memory
+  const handleLocationChange = useCallback(async (position: GeolocationPosition) => {
+    console.log("Location changed:", position);
+    setStoredLocation(position);
+    
+    if (userIdRef.current) {
+      await storeLocationInMemory(position, userIdRef.current);
+    }
+  }, []);
+
+  // Geolocation hook with change detection
+  const {
+    position: currentPosition,
+    error: locationError,
+    loading: locationLoading,
+    permissionState,
+    requestLocation,
+    isSupported: isGeolocationSupported,
+  } = useGeolocation({
+    enableHighAccuracy: true,
+    timeout: 15000,
+    maximumAge: 60000,
+    significantChangeThreshold: 100, // 100 meters
+    watch: true,
+    onLocationChange: handleLocationChange,
+  });
+
+  // Check if we should show location permission modal on first visit
+  useEffect(() => {
+    const storedPermission = getStoredLocationPermission();
+    
+    // Only show modal if:
+    // 1. Geolocation is supported
+    // 2. We haven't asked before (no stored permission)
+    // 3. Permission is not already granted
+    if (
+      isGeolocationSupported &&
+      !storedPermission &&
+      permissionState !== "granted" &&
+      !locationRequested
+    ) {
+      // Small delay to let the page load first
+      const timer = setTimeout(() => {
+        setShowLocationModal(true);
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+
+    // If permission was previously granted, request location silently
+    if (storedPermission === "granted" || permissionState === "granted") {
+      requestLocation();
+    }
+  }, [isGeolocationSupported, permissionState, locationRequested, requestLocation]);
+
+  // Handle location permission response
+  const handleAllowLocation = useCallback(() => {
+    setShowLocationModal(false);
+    setLocationRequested(true);
+    setStoredLocationPermission("granted");
+    requestLocation();
+  }, [requestLocation]);
+
+  const handleDenyLocation = useCallback(() => {
+    setShowLocationModal(false);
+    setLocationRequested(true);
+    setStoredLocationPermission("denied");
+  }, []);
   const subtitleTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [orderConfirmation, setOrderConfirmation] = useState<{
     item: string;
@@ -1034,6 +1211,53 @@ export function ConversationalCommerce() {
               Cancel
             </Button>
             <Button onClick={handleAgreeToTerms}>Agree & Continue</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Location Permission Modal */}
+      <Dialog open={showLocationModal} onOpenChange={setShowLocationModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <svg
+                className="w-5 h-5 text-blue-500"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
+                />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
+                />
+              </svg>
+              Enable Location
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <p className="text-sm text-gray-600 mb-3">
+              VoiceCart uses your location to find nearby restaurants and stores,
+              calculate accurate delivery times, and provide personalized recommendations.
+            </p>
+            <p className="text-xs text-gray-400">
+              Your location is stored securely and only used to improve your shopping experience.
+              You can disable this anytime in your browser settings.
+            </p>
+          </div>
+          <DialogFooter className="flex gap-2">
+            <Button variant="outline" onClick={handleDenyLocation}>
+              Not Now
+            </Button>
+            <Button onClick={handleAllowLocation} className="bg-blue-500 hover:bg-blue-600">
+              Allow Location
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
