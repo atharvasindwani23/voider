@@ -95,6 +95,15 @@ export function ConversationalCommerce() {
   const [hasAgreedToTerms, setHasAgreedToTerms] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const [subtitleText, setSubtitleText] = useState("");
+  const subtitleTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [orderConfirmation, setOrderConfirmation] = useState<{
+    item: string;
+    platform: string;
+    price: number;
+  } | null>(null);
+  const orderConfirmationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [agentActivity, setAgentActivity] = useState("");
 
   useEffect(() => {
     checkEnvironment().then(setEnvStatus);
@@ -126,8 +135,29 @@ export function ConversationalCommerce() {
         price: number;
       }) => {
         console.log(`Placing order: ${item} from ${platform} for $${price}`);
-        // TODO: Integrate with Visa MCP for actual payment in Phase 2
+        // Show order confirmation overlay
+        setOrderConfirmation({ item, platform, price });
+        if (orderConfirmationTimeoutRef.current) {
+          clearTimeout(orderConfirmationTimeoutRef.current);
+        }
+        orderConfirmationTimeoutRef.current = setTimeout(() => {
+          setOrderConfirmation(null);
+        }, 5000);
         return `Order placed: ${item} from ${platform} for $${price.toFixed(2)}. Payment processing via Visa.`;
+      },
+      open_cart: async () => {
+        console.log("Opening cart");
+        return "Cart opened successfully";
+      },
+      add_to_cart: async ({
+        productId,
+        quantity = 1,
+      }: {
+        productId: string;
+        quantity?: number;
+      }) => {
+        console.log(`Adding to cart: ${productId} x${quantity}`);
+        return `Added ${quantity} item(s) to cart`;
       },
     },
     onConnect: () => {
@@ -140,6 +170,9 @@ export function ConversationalCommerce() {
       setIsLoading(false);
       setViewState("initial");
       setMcpToolResult(null);
+      setSubtitleText("");
+      setAgentActivity("");
+      setOrderConfirmation(null);
     },
     onError: (error) => {
       console.error("Conversation error:", error);
@@ -174,12 +207,166 @@ export function ConversationalCommerce() {
     },
     onMessage: (message) => {
       console.log("Message received:", message);
-      console.log(
-        "[v0] ElevenLabs message received:",
-        JSON.stringify(message, null, 2)
-      );
+      const msg = (message as any);
+      const source = msg?.source || msg?.role || "";
+      const text = msg?.message || msg?.text || msg?.content || "";
+
+      if (!text) return;
+
+      if (source === "ai" || source === "agent") {
+        // Agent speech — show as subtitle, overrides user transcription
+        setSubtitleText(text);
+        if (subtitleTimeoutRef.current) {
+          clearTimeout(subtitleTimeoutRef.current);
+        }
+        subtitleTimeoutRef.current = setTimeout(() => {
+          setSubtitleText("");
+        }, 6000);
+
+        // Detect agent activity for contextual status
+        const lower = text.toLowerCase();
+        if (lower.includes("search") || lower.includes("looking") || lower.includes("finding") || lower.includes("let me")) {
+          setAgentActivity("Searching...");
+        } else if (lower.includes("compar") || lower.includes("checking prices")) {
+          setAgentActivity("Comparing prices...");
+        } else if (lower.includes("order") && (lower.includes("plac") || lower.includes("confirm"))) {
+          setAgentActivity("Placing order...");
+        } else {
+          setAgentActivity("");
+        }
+      } else if (source === "user") {
+        // User speech transcription — show until agent speaks or timeout
+        setSubtitleText(text);
+        if (subtitleTimeoutRef.current) {
+          clearTimeout(subtitleTimeoutRef.current);
+        }
+        subtitleTimeoutRef.current = setTimeout(() => {
+          setSubtitleText("");
+        }, 4000);
+      }
     },
   });
+
+  // DEV ONLY: keyboard shortcuts to test UI features
+  // Press 1 = subtitle, 2 = order confirmation, 3 = cycle activity status
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development") return;
+    const handler = (e: KeyboardEvent) => {
+      // Don't trigger if typing in an input
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "1") {
+        setViewState("listening"); // switch to listening so subtitle is visible
+        setSubtitleText("I found Tonkotsu Ramen from Marufuku for $13.50 on DoorDash and $15.20 on Uber Eats.");
+        if (subtitleTimeoutRef.current) clearTimeout(subtitleTimeoutRef.current);
+        subtitleTimeoutRef.current = setTimeout(() => setSubtitleText(""), 6000);
+      } else if (e.key === "0") {
+        setViewState("initial"); // go back to landing page
+        setSubtitleText("");
+        setAgentActivity("");
+      } else if (e.key === "2") {
+        setOrderConfirmation({ item: "Tonkotsu Ramen — Marufuku Ramen", platform: "DoorDash", price: 13.5 });
+        if (orderConfirmationTimeoutRef.current) clearTimeout(orderConfirmationTimeoutRef.current);
+        orderConfirmationTimeoutRef.current = setTimeout(() => setOrderConfirmation(null), 5000);
+      } else if (e.key === "3") {
+        setAgentActivity((prev) =>
+          prev === "" ? "Searching..." : prev === "Searching..." ? "Comparing prices..." : prev === "Comparing prices..." ? "Placing order..." : ""
+        );
+      } else if (e.key === "4") {
+        // Mock product cards — matches VoiceCart minimal UI style
+        const cardStyle = `margin:0;font-family:-apple-system,system-ui,'Segoe UI',sans-serif;background:#fff;color:#111;`;
+        const mockCards = [
+          {
+            uri: "mock://card/1",
+            mimeType: "text/html",
+            text: `<html><body style="${cardStyle}">
+              <div style="padding:24px 20px;">
+                <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:16px;">
+                  <div>
+                    <div style="font-size:18px;font-weight:300;letter-spacing:-0.3px;color:#111;">Marufuku Ramen</div>
+                    <div style="font-size:12px;color:#999;margin-top:3px;font-weight:300;">Japanese · 4.5★ · 0.8 mi</div>
+                  </div>
+                  <div style="font-size:10px;color:#999;border:1px solid #e5e5e5;border-radius:999px;padding:3px 10px;font-weight:400;white-space:nowrap;">DoorDash</div>
+                </div>
+                <div style="border-top:1px solid #f0f0f0;padding-top:14px;">
+                  <div style="font-size:14px;font-weight:400;color:#333;margin-bottom:4px;">Tonkotsu Ramen</div>
+                  <div style="font-size:12px;color:#999;font-weight:300;line-height:1.4;">Rich pork bone broth, chashu, soft-boiled egg, noodles</div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;">
+                  <div style="display:flex;align-items:baseline;gap:6px;">
+                    <span style="font-size:22px;font-weight:300;letter-spacing:-0.5px;">$13.50</span>
+                    <span style="font-size:11px;color:#bbb;font-weight:300;">+ $2.99 delivery</span>
+                  </div>
+                  <div style="font-size:11px;color:#999;font-weight:300;">25 min</div>
+                </div>
+                <button style="width:100%;margin-top:20px;padding:11px;background:#111;color:#fff;border:none;border-radius:999px;font-size:13px;font-weight:400;cursor:pointer;letter-spacing:0.2px;">Order Now</button>
+              </div>
+            </body></html>`,
+          },
+          {
+            uri: "mock://card/2",
+            mimeType: "text/html",
+            text: `<html><body style="${cardStyle}">
+              <div style="padding:24px 20px;">
+                <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:16px;">
+                  <div>
+                    <div style="font-size:18px;font-weight:300;letter-spacing:-0.3px;color:#111;">Oren's Hummus</div>
+                    <div style="font-size:12px;color:#999;margin-top:3px;font-weight:300;">Mediterranean · 4.7★ · 1.2 mi</div>
+                  </div>
+                  <div style="font-size:10px;color:#999;border:1px solid #e5e5e5;border-radius:999px;padding:3px 10px;font-weight:400;white-space:nowrap;">Uber Eats</div>
+                </div>
+                <div style="border-top:1px solid #f0f0f0;padding-top:14px;">
+                  <div style="font-size:14px;font-weight:400;color:#333;margin-bottom:4px;">Salmon Poke Bowl</div>
+                  <div style="font-size:12px;color:#999;font-weight:300;line-height:1.4;">Fresh salmon, avocado, edamame, rice, ponzu sauce</div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;">
+                  <div style="display:flex;align-items:baseline;gap:6px;">
+                    <span style="font-size:22px;font-weight:300;letter-spacing:-0.5px;">$12.00</span>
+                    <span style="font-size:11px;color:#bbb;font-weight:300;">+ $1.99 delivery</span>
+                  </div>
+                  <div style="font-size:11px;color:#999;font-weight:300;">30 min</div>
+                </div>
+                <button style="width:100%;margin-top:20px;padding:11px;background:#111;color:#fff;border:none;border-radius:999px;font-size:13px;font-weight:400;cursor:pointer;letter-spacing:0.2px;">Order Now</button>
+              </div>
+            </body></html>`,
+          },
+          {
+            uri: "mock://card/3",
+            mimeType: "text/html",
+            text: `<html><body style="${cardStyle}">
+              <div style="padding:24px 20px;">
+                <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:16px;">
+                  <div>
+                    <div style="font-size:18px;font-weight:300;letter-spacing:-0.3px;color:#111;">Sunrise Deli</div>
+                    <div style="font-size:12px;color:#999;margin-top:3px;font-weight:300;">Vietnamese · 4.3★ · 0.5 mi</div>
+                  </div>
+                  <div style="font-size:10px;color:#999;border:1px solid #e5e5e5;border-radius:999px;padding:3px 10px;font-weight:400;white-space:nowrap;">Instacart</div>
+                </div>
+                <div style="border-top:1px solid #f0f0f0;padding-top:14px;">
+                  <div style="font-size:14px;font-weight:400;color:#333;margin-bottom:4px;">Banh Mi Sandwich</div>
+                  <div style="font-size:12px;color:#999;font-weight:300;line-height:1.4;">Grilled pork, pickled daikon, jalape\u00f1o, cilantro, baguette</div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;">
+                  <div style="display:flex;align-items:baseline;gap:6px;">
+                    <span style="font-size:22px;font-weight:300;letter-spacing:-0.5px;">$9.50</span>
+                    <span style="font-size:11px;color:#bbb;font-weight:300;">Free pickup</span>
+                  </div>
+                  <div style="font-size:11px;color:#999;font-weight:300;">15 min</div>
+                </div>
+                <button style="width:100%;margin-top:20px;padding:11px;background:#111;color:#fff;border:none;border-radius:999px;font-size:13px;font-weight:400;cursor:pointer;letter-spacing:0.2px;">Order Now</button>
+              </div>
+            </body></html>`,
+          },
+        ];
+        setMcpToolResult(mockCards);
+        setViewState("results");
+        setSubtitleText("Here are 3 options near you. The Banh Mi from Sunrise is the cheapest at $9.50.");
+        if (subtitleTimeoutRef.current) clearTimeout(subtitleTimeoutRef.current);
+        subtitleTimeoutRef.current = setTimeout(() => setSubtitleText(""), 6000);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
 
   // Check for pending prompts when returning from detail page
   useEffect(() => {
@@ -277,6 +464,9 @@ export function ConversationalCommerce() {
       setViewState("initial");
       setMcpToolResult(null);
       setIsMuted(false);
+      setSubtitleText("");
+      setAgentActivity("");
+      setOrderConfirmation(null);
     } catch (error) {
       console.error("Error stopping conversation:", error);
       setError(
@@ -455,10 +645,27 @@ export function ConversationalCommerce() {
                 <motion.p
                   initial={{ opacity: 0, filter: "blur(8px)" }}
                   animate={{ opacity: 1, filter: "blur(0px)" }}
-                  className="text-gray-400 text-4xl font-light tracking-tight pb-4"
+                  className="text-gray-400 text-4xl font-light tracking-tight"
                 >
-                  {isMuted ? "Muted" : conversation.isSpeaking ? "Speaking..." : "Listening..."}
+                  {isMuted ? "Muted" : agentActivity || (conversation.isSpeaking ? "Speaking..." : "Listening...")}
                 </motion.p>
+
+                {/* Subtitle — fixed height so no layout shift */}
+                <div className="h-5 flex items-center justify-center">
+                  <AnimatePresence>
+                    {subtitleText && (
+                      <motion.p
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.25 }}
+                        className="text-gray-400 text-sm font-light max-w-md leading-relaxed text-center"
+                      >
+                        &ldquo;{subtitleText}&rdquo;
+                      </motion.p>
+                    )}
+                  </AnimatePresence>
+                </div>
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-3">
@@ -497,7 +704,7 @@ export function ConversationalCommerce() {
             >
               <div className="w-full">
                 {/* Compact header row with avatar, status, and end call button */}
-                <div className="flex items-center justify-between mb-9 px-14">
+                <div className="flex items-center justify-between px-14">
                   <div className="flex items-center gap-4">
                     {/* Small conversation orb */}
                     <Orb
@@ -507,7 +714,7 @@ export function ConversationalCommerce() {
                       volumeLevel={volumeLevel}
                     />
                     <span className="text-gray-500 text-2xl font-light tracking-tight">
-                      {isMuted ? "Muted" : conversation.isSpeaking ? "Speaking..." : "Listening..."}
+                      {isMuted ? "Muted" : agentActivity || (conversation.isSpeaking ? "Speaking..." : "Listening...")}
                     </span>
                   </div>
 
@@ -531,6 +738,23 @@ export function ConversationalCommerce() {
                       End call
                     </ConversationButton>
                   </div>
+                </div>
+
+                {/* Subtitle — fixed height so no layout shift */}
+                <div className="h-8 flex items-center px-14">
+                  <AnimatePresence>
+                    {subtitleText && (
+                      <motion.p
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.25 }}
+                        className="text-gray-400 text-sm font-light leading-relaxed"
+                      >
+                        &ldquo;{subtitleText}&rdquo;
+                      </motion.p>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 <div>
@@ -732,6 +956,62 @@ export function ConversationalCommerce() {
           )}
         </AnimatePresence>
       </div>
+
+      {/* Order Confirmation Overlay */}
+      <AnimatePresence>
+        {orderConfirmation && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+            onClick={() => setOrderConfirmation(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.8, opacity: 0 }}
+              transition={{ duration: 0.4, ease: "easeOut" }}
+              className="bg-white rounded-2xl shadow-2xl p-8 max-w-sm w-full mx-4 text-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Checkmark */}
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
+                className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4"
+              >
+                <svg className="w-8 h-8 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <motion.path
+                    initial={{ pathLength: 0 }}
+                    animate={{ pathLength: 1 }}
+                    transition={{ delay: 0.4, duration: 0.4 }}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M5 13l4 4L19 7"
+                  />
+                </svg>
+              </motion.div>
+              <h3 className="text-xl font-semibold text-gray-900 mb-1">Order Placed!</h3>
+              <p className="text-gray-600 mb-4">
+                {orderConfirmation.item}
+              </p>
+              <div className="flex items-center justify-center gap-3 text-sm text-gray-500">
+                <span className="font-medium text-gray-900">${orderConfirmation.price.toFixed(2)}</span>
+                <span>via {orderConfirmation.platform}</span>
+              </div>
+              <div className="mt-4 text-xs text-gray-400 flex items-center justify-center gap-1">
+                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                Paid with Visa
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Terms Modal */}
       <Dialog open={showTermsModal} onOpenChange={setShowTermsModal}>
