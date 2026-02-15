@@ -201,6 +201,10 @@ export function ConversationalCommerce() {
   const [locationRequested, setLocationRequested] = useState(false);
   const userIdRef = useRef<string>("");
 
+  // Conversation turn tracking for memory storage
+  const pendingUserMessageRef = useRef<string | null>(null);
+  const memoryDebounceRef = useRef<NodeJS.Timeout | null>(null);
+
   // Initialize user ID
   useEffect(() => {
     userIdRef.current = getUserId();
@@ -216,11 +220,47 @@ export function ConversationalCommerce() {
     }
   }, []);
 
+  // Store a conversation turn (user question + agent response) as a memory
+  const storeConversationTurn = useCallback(
+    async (userMessage: string, agentResponse: string) => {
+      if (!userIdRef.current) return;
+      // Skip very short or trivial exchanges
+      if (userMessage.length < 5 || agentResponse.length < 10) return;
+
+      // Truncate to keep memory concise
+      const truncate = (s: string, max: number) =>
+        s.length > max ? s.slice(0, max) + "..." : s;
+
+      const content = `User asked: "${truncate(userMessage, 200)}" — Agent replied: "${truncate(agentResponse, 300)}"`;
+
+      try {
+        const response = await fetch("/api/memories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_id: userIdRef.current,
+            content,
+            memory_type: "general",
+            metadata: {
+              source: "conversation",
+              timestamp: new Date().toISOString(),
+            },
+          }),
+        });
+        if (!response.ok) {
+          console.error("Failed to store conversation memory:", await response.text());
+        } else {
+          console.log("Conversation turn stored as memory");
+        }
+      } catch (error) {
+        console.error("Error storing conversation memory:", error);
+      }
+    },
+    []
+  );
+
   // Geolocation hook with change detection
   const {
-    position: currentPosition,
-    error: locationError,
-    loading: locationLoading,
     permissionState,
     requestLocation,
     isSupported: isGeolocationSupported,
@@ -382,7 +422,7 @@ export function ConversationalCommerce() {
         JSON.stringify(debugInfo, null, 2)
       );
     },
-    onMessage: (message) => {
+    onMessage: async (message) => {
       console.log("Message received:", message);
       const msg = (message as any);
       const source = msg?.source || msg?.role || "";
@@ -411,6 +451,20 @@ export function ConversationalCommerce() {
         } else {
           setAgentActivity("");
         }
+
+        // Store conversation turn as memory (debounced)
+        if (pendingUserMessageRef.current) {
+          const userMsg = pendingUserMessageRef.current;
+          pendingUserMessageRef.current = null; // clear immediately to avoid duplicates
+
+          // Debounce to avoid rapid-fire writes if agent sends multiple chunks
+          if (memoryDebounceRef.current) {
+            clearTimeout(memoryDebounceRef.current);
+          }
+          memoryDebounceRef.current = setTimeout(() => {
+            storeConversationTurn(userMsg, text);
+          }, 500);
+        }
       } else if (source === "user") {
         // User speech transcription — show until agent speaks or timeout
         setSubtitleText(text);
@@ -420,6 +474,31 @@ export function ConversationalCommerce() {
         subtitleTimeoutRef.current = setTimeout(() => {
           setSubtitleText("");
         }, 4000);
+
+        // Store user message for pairing with agent response
+        pendingUserMessageRef.current = text;
+
+        // Fetch relevant memories based on user's query and inject as context
+        if (userIdRef.current && text.length > 3) {
+          try {
+            const response = await fetch(
+              `/api/memory-context?user_id=${encodeURIComponent(userIdRef.current)}&query=${encodeURIComponent(text)}`
+            );
+            if (response.ok) {
+              const contextData = await response.json();
+              if (contextData.context_summary) {
+                console.log("Injecting memory context for query:", text);
+                console.log("Context:", contextData.context_summary);
+                // Send contextual update to the agent with relevant memories
+                conversation.sendContextualUpdate(
+                  `[User Context] ${contextData.context_summary}`
+                );
+              }
+            }
+          } catch (error) {
+            console.error("Error fetching memory context:", error);
+          }
+        }
       }
     },
   });
@@ -609,7 +688,36 @@ export function ConversationalCommerce() {
         return;
       }
 
-      await conversation.startSession({ conversationToken });
+      // Get user location for initial context
+      const userId = userIdRef.current;
+      let userLocation: string = "";
+      
+      // Get stored location for initial context
+      const storedLocation = getStoredLocation();
+      if (storedLocation) {
+        // Fetch location memory if available
+        try {
+          const locationResponse = await fetch(`/api/location?user_id=${encodeURIComponent(userId)}`);
+          if (locationResponse.ok) {
+            const locationData = await locationResponse.json();
+            userLocation = locationData.content || "";
+          }
+        } catch (e) {
+          console.log("Could not fetch location memory");
+        }
+      }
+
+      console.log("Starting conversation with user:", userId, "location:", userLocation);
+
+      // Start session with location context (memory context is injected per-query)
+      await conversation.startSession({
+        conversationToken,
+        dynamicVariables: {
+          user_location: userLocation || "Location not available.",
+          user_id: userId || "anonymous",
+        },
+      });
+      
       setIsLoading(false);
     } catch (error) {
       console.error("Error starting conversation:", error);
