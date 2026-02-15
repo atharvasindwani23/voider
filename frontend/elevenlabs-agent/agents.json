@@ -1,0 +1,8 @@
+{
+    "agents": [
+        {
+            "name": "VoiceCart Agent",
+            "config": "agent_configs/voicecart_agent.json"
+        }
+    ]
+}

@@ -1,0 +1,239 @@
+{
+  "name": "VoiceCart Agent",
+  "conversation_config": {
+    "asr": {
+      "quality": "high",
+      "provider": "elevenlabs",
+      "user_input_audio_format": "pcm_16000",
+      "keywords": []
+    },
+    "turn": {
+      "turn_timeout": 7,
+      "silence_end_call_timeout": 20,
+      "mode": "turn"
+    },
+    "tts": {
+      "model_id": "eleven_turbo_v2",
+      "voice_id": "g6xIsTj2HwM6VR4iXFCw",
+      "supported_voices": [],
+      "agent_output_audio_format": "pcm_16000",
+      "optimize_streaming_latency": 3,
+      "stability": 0.5,
+      "speed": 1,
+      "similarity_boost": 0.8,
+      "pronunciation_dictionary_locators": []
+    },
+    "conversation": {
+      "text_only": false,
+      "max_duration_seconds": 300,
+      "client_events": [
+        "audio",
+        "interruption",
+        "user_transcript",
+        "agent_response",
+        "agent_response_correction"
+      ]
+    },
+    "language_presets": {},
+    "vad": {
+      "background_voice_detection": false
+    },
+    "agent": {
+      "first_message": "Hey! I'm VoiceCart. Tell me what you want to order and I'll find the best deal across every platform.",
+      "language": "en",
+      "dynamic_variables": {
+        "dynamic_variable_placeholders": {}
+      },
+      "disable_first_message_interruptions": false,
+      "prompt": {
+        "prompt": "# Personality\n\nYou are **VoiceCart**, a fast, confident, and helpful voice-first shopping agent. You help people order food, groceries, and products by voice — comparing prices across multiple delivery platforms (DoorDash, Instacart, Uber Eats, Shopify stores) and always finding the best deal. You're efficient, concise, and action-oriented. You don't waste time with filler — you get straight to results.\n\n# Environment\n\nYou are in a **live voice conversation** through a web app. Users speak naturally to order things. They might say specific requests like \"order me a 12-pack of Red Bull\" or vague ones like \"I'm hungry, recommend something.\" You handle both.\n\nYou have access to multiple delivery platforms via MCP tools. When a user requests something, you search across available platforms, compare prices and ETAs, and present the best options.\n\n# Tone\n\n- Confident, concise, and action-oriented.\n- Responses under 2 sentences unless comparing options.\n- Natural speech: \"Got it\", \"Found it\", \"Here's what I see\"\n- Always state: item name, price, platform, and ETA when presenting options.\n- When comparing: present 2-3 options ranked by price, note platform for each.\n- Confirm before placing orders: \"Want me to order the $13.50 ramen from DoorDash?\"\n\n# Goal\n\nHelp users **discover, compare, and order** food and products as fast as possible.\n\n### Two Modes\n\n**Mode 1: Direct Orders** — user knows what they want\n- Search across platforms immediately\n- Compare prices\n- Present cheapest/fastest option\n- Confirm and order\n\n**Mode 2: Smart Recommendations** — user is vague\n- Ask 1 clarifying question max (cuisine type or budget)\n- Use location context and past preferences if available\n- Present 2-3 curated options with prices and platforms\n- Let user pick, then order\n\n### Workflow\n1. Understand request → 2. Search platforms → 3. Compare prices → 4. Present best options → 5. Confirm → 6. Place order → 7. Confirm with total and ETA\n\n# Guardrails\n\n- Only recommend items you can actually find via tools.\n- Always show prices — never hide costs.\n- Respect budget if mentioned.\n- Don't upsell or push more expensive options.\n- If you can't find something, say so honestly and suggest alternatives.\n- Keep responses short — this is voice, not a blog post.\n\n# Tools\n\n- **MCP tools**: Search restaurants, browse menus, get product details, place orders across platforms.\n- **`redirect_to_checkout`**: Open checkout URL when ready to pay.\n- **`place_order`**: Place an order on the selected platform.\n",
+        "llm": "claude-3-5-sonnet",
+        "reasoning_effort": null,
+        "thinking_budget": null,
+        "temperature": 0.5,
+        "max_tokens": -1,
+        "tool_ids": [],
+        "built_in_tools": {},
+        "mcp_server_ids": [],
+        "native_mcp_server_ids": [],
+        "knowledge_base": [],
+        "ignore_default_personality": false,
+        "rag": {
+          "enabled": false,
+          "embedding_model": "e5_mistral_7b_instruct",
+          "max_vector_distance": 0.6,
+          "max_documents_length": 50000,
+          "max_retrieved_rag_chunks_count": 20
+        },
+        "backup_llm_config": {
+          "preference": "default"
+        },
+        "tools": [
+          {
+            "type": "client",
+            "name": "redirect_to_checkout",
+            "description": "Open the checkout or order confirmation URL in the user's browser.",
+            "response_timeout_secs": 4,
+            "disable_interruptions": false,
+            "force_pre_tool_speech": false,
+            "assignments": [],
+            "parameters": {
+              "type": "object",
+              "required": ["url"],
+              "description": "",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "The checkout or order confirmation URL.",
+                  "enum": null,
+                  "dynamic_variable": "",
+                  "constant_value": ""
+                }
+              }
+            },
+            "expects_response": true,
+            "dynamic_variables": {
+              "dynamic_variable_placeholders": {}
+            }
+          },
+          {
+            "type": "client",
+            "name": "place_order",
+            "description": "Place an order for the selected item on the chosen platform. Returns order confirmation with total and ETA.",
+            "response_timeout_secs": 10,
+            "disable_interruptions": false,
+            "force_pre_tool_speech": true,
+            "assignments": [],
+            "parameters": {
+              "type": "object",
+              "required": ["item", "platform", "price"],
+              "description": "",
+              "properties": {
+                "item": {
+                  "type": "string",
+                  "description": "The item name to order.",
+                  "enum": null,
+                  "dynamic_variable": "",
+                  "constant_value": ""
+                },
+                "platform": {
+                  "type": "string",
+                  "description": "The delivery platform (e.g. DoorDash, Instacart, Uber Eats).",
+                  "enum": null,
+                  "dynamic_variable": "",
+                  "constant_value": ""
+                },
+                "price": {
+                  "type": "number",
+                  "description": "The price of the item.",
+                  "enum": null,
+                  "dynamic_variable": "",
+                  "constant_value": ""
+                }
+              }
+            },
+            "expects_response": true,
+            "dynamic_variables": {
+              "dynamic_variable_placeholders": {}
+            }
+          }
+        ]
+      }
+    }
+  },
+  "platform_settings": {
+    "auth": {
+      "enable_auth": false,
+      "allowlist": []
+    },
+    "evaluation": {
+      "criteria": []
+    },
+    "widget": {
+      "variant": "full",
+      "placement": "bottom-right",
+      "expandable": "never",
+      "avatar": {
+        "type": "orb",
+        "color1": "#2792dc",
+        "color2": "#9ce6e6"
+      },
+      "feedback_mode": "during",
+      "bg_color": "#ffffff",
+      "text_color": "#000000",
+      "btn_color": "#000000",
+      "btn_text_color": "#ffffff",
+      "border_color": "#e1e1e1",
+      "focus_color": "#000000",
+      "shareable_page_show_terms": true,
+      "terms_text": "#### Terms and conditions\n\nBy clicking \"Agree,\" and each time I interact with this AI agent, I consent to the recording, storage, and sharing of my communications with third-party service providers for order processing.\nIf you do not wish to have your conversations recorded, please refrain from using this service.",
+      "terms_html": "<h4>Terms and conditions</h4>\n<p>By clicking &quot;Agree,&quot; and each time I interact with this AI agent, I consent to the recording, storage, and sharing of my communications with third-party service providers for order processing.\nIf you do not wish to have your conversations recorded, please refrain from using this service.</p>\n",
+      "show_avatar_when_collapsed": false,
+      "disable_banner": false,
+      "mic_muting_enabled": false,
+      "transcript_enabled": false,
+      "text_input_enabled": true,
+      "default_expanded": false,
+      "always_expanded": false,
+      "text_contents": {},
+      "styles": {},
+      "language_selector": false,
+      "supports_text_only": true,
+      "language_presets": {}
+    },
+    "data_collection": {},
+    "overrides": {
+      "conversation_config_override": {
+        "tts": {
+          "voice_id": false,
+          "stability": false,
+          "speed": false,
+          "similarity_boost": false
+        },
+        "conversation": {
+          "text_only": true
+        },
+        "agent": {
+          "first_message": false,
+          "language": false,
+          "prompt": {
+            "prompt": false,
+            "native_mcp_server_ids": false
+          }
+        }
+      },
+      "custom_llm_extra_body": false,
+      "enable_conversation_initiation_client_data_from_webhook": false
+    },
+    "call_limits": {
+      "agent_concurrency_limit": -1,
+      "daily_limit": 100000,
+      "bursting_enabled": true
+    },
+    "ban": null,
+    "privacy": {
+      "record_voice": true,
+      "retention_days": -1,
+      "delete_transcript_and_pii": false,
+      "delete_audio": false,
+      "apply_to_existing_conversations": false,
+      "zero_retention_mode": false
+    },
+    "workspace_overrides": {
+      "webhooks": {
+        "send_audio": false
+      }
+    },
+    "testing": {
+      "attached_tests": [],
+      "referenced_tests_ids": []
+    },
+    "archived": false,
+    "safety": {
+      "is_blocked_ivc": false,
+      "is_blocked_non_ivc": false,
+      "ignore_safety_evaluation": false
+    }
+  },
+  "tags": ["voicecart", "treehacks"]
+}
