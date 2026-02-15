@@ -1,5 +1,5 @@
 """
-VoiceCart Agent for Agentverse
+Voider Agent for Agentverse
 ==============================
 A unified voice-first commerce agent deployed on Fetch.ai Agentverse.
 
@@ -56,8 +56,8 @@ logging.getLogger().setLevel(logging.ERROR)
 # Configuration
 # =============================================================================
 
-AGENT_NAME = "VoiceCart"
-AGENT_SEED = os.getenv("AGENT_SEED_PHRASE", "voicecart-agentverse-seed-treehacks-2026")
+AGENT_NAME = "Voider"
+AGENT_SEED = os.getenv("AGENT_SEED_PHRASE", "voider-agentverse-seed-treehacks-2026")
 AGENT_PORT = int(os.getenv("AGENT_PORT", "8001"))
 AGENTVERSE_KEY = os.getenv("ILABS_AGENTVERSE_API_KEY", "")
 
@@ -113,14 +113,14 @@ conversation_history: Dict[str, List[Dict[str, str]]] = {}
 # README for Agentverse Discovery
 # =============================================================================
 
-README = """# VoiceCart - Voice-First Agentic Commerce
+README = """# Voider - Voice-First Agentic Commerce
 
-![tag:voicecart](https://img.shields.io/badge/voicecart-3D8BD3)
+![tag:voider](https://img.shields.io/badge/voider-3D8BD3)
 ![tag:commerce](https://img.shields.io/badge/commerce-3D8BD3)
 ![tag:treehacks](https://img.shields.io/badge/treehacks-3D8BD3)
 ![tag:shopping](https://img.shields.io/badge/shopping-3D8BD3)
 
-VoiceCart is a voice-first shopping agent powered by ASI:One and Bright Data MCP that helps you discover and order products across multiple platforms with **REAL-TIME pricing**.
+Voider is a voice-first shopping agent powered by ASI:One and Bright Data MCP that helps you discover and order products across multiple platforms with **REAL-TIME pricing**.
 
 ## ⚡ Features
 
@@ -167,7 +167,7 @@ I'll search across platforms and find you the best deal with real prices!
 
 ## 🏆 Built for TreeHacks 2026
 
-Created with ❤️ by the VoiceCart team
+Created with ❤️ by the Voider team
 """
 
 # =============================================================================
@@ -261,7 +261,7 @@ def asi_one_compare(user_query: str, data: Dict[str, Any], sender: str) -> Tuple
     messages = [
         {
             "role": "system",
-            "content": """You are VoiceCart, a fast and helpful voice-first shopping agent.
+            "content": """You are Voider, a fast and helpful voice-first shopping agent.
 
 YOUR MISSION:
 Help users find and order products across DoorDash, Walmart, Amazon, and other platforms using REAL-TIME data from Bright Data.
@@ -409,7 +409,7 @@ async def generate_response(message: str, sender: str) -> Tuple[str, Optional[Di
     if len(message.split()) <= 5:
         if any(word in message_lower for word in ["help", "what can you do", "?"]):
             return (
-                "Hey! I'm VoiceCart 🛒 - I search DoorDash, Walmart, Amazon and more to find you the best deals with REAL prices. "
+                "Hey! I'm Voider 🛒 - I search DoorDash, Walmart, Amazon and more to find you the best deals with REAL prices. "
                 "Try: 'find ramen near Stanford' or 'headphones under $50' or 'compare Red Bull prices'",
                 None
             )
@@ -506,7 +506,7 @@ async def handle_payment_commit(ctx: Context, sender: str, msg: CommitPayment):
         if product.get('eta'):
             confirmation += f"ETA: {product.get('eta')}. "
         
-        confirmation += f"Order ID: {order.get('reference')}. Thank you for using VoiceCart!"
+        confirmation += f"Order ID: {order.get('reference')}. Thank you for using Voider!"
         
         await ctx.send(
             sender,
@@ -550,28 +550,23 @@ async def handle_payment_reject(ctx: Context, sender: str, msg: RejectPayment):
     if sender in pending_orders:
         del pending_orders[sender]
 
-
-# =============================================================================
-# Agent Lifecycle
-# =============================================================================
-
 @agent.on_event("startup")
 async def on_startup(ctx: Context):
     """Initialize agent on startup."""
     print("""
 ╔═══════════════════════════════════════════════════════════════════╗
-║  ██╗   ██╗ ██████╗ ██╗ ██████╗███████╗ ██████╗ █████╗ ██████╗████████╗  ║
-║  ██║   ██║██╔═══██╗██║██╔════╝██╔════╝██╔════╝██╔══██╗██╔══██╗╚══██╔══╝  ║
-║  ██║   ██║██║   ██║██║██║     █████╗  ██║     ███████║██████╔╝   ██║     ║
-║  ╚██╗ ██╔╝██║   ██║██║██║     ██╔══╝  ██║     ██╔══██║██╔══██╗   ██║     ║
-║   ╚████╔╝ ╚██████╔╝██║╚██████╗███████╗╚██████╗██║  ██║██║  ██║   ██║     ║
-║    ╚═══╝   ╚═════╝ ╚═╝ ╚═════╝╚══════╝ ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝     ║
+║   ██╗   ██╗ ██████╗ ██╗██████╗ ███████╗██████╗                    ║
+║   ██║   ██║██╔═══██╗██║██╔══██╗██╔════╝██╔══██╗                   ║
+║   ██║   ██║██║   ██║██║██║  ██║█████╗  ██████╔╝                   ║
+║   ╚██╗ ██╔╝██║   ██║██║██║  ██║██╔══╝  ██╔══██╗                   ║
+║    ╚████╔╝ ╚██████╔╝██║██████╔╝███████╗██║  ██║                   ║
+║     ╚═══╝   ╚═════╝ ╚═╝╚═════╝ ╚══════╝╚═╝  ╚═╝                   ║
 ║                   Voice-First Agentic Commerce                    ║
 ║             Powered by ASI:One + Bright Data MCP                  ║
 ╚═══════════════════════════════════════════════════════════════════╝
     """)
     
-    ctx.logger.info("🚀 VoiceCart Agent starting...")
+    ctx.logger.info("🚀 Voider Agent starting...")
     ctx.logger.info(f"📛 Agent name: {ctx.agent.name}")
     ctx.logger.info(f"🏠 Agent address: {ctx.agent.address}")
     ctx.logger.info(f"🔌 Port: {AGENT_PORT}")
@@ -592,7 +587,7 @@ async def on_startup(ctx: Context):
         try:
             ctx.logger.info("📡 Registering with Agentverse...")
             register_chat_agent(
-                "VoiceCart",
+                "Voider",
                 agent._endpoints[0].url if agent._endpoints else f"http://localhost:{AGENT_PORT}",
                 active=True,
                 credentials=RegistrationRequestCredentials(
@@ -600,7 +595,7 @@ async def on_startup(ctx: Context):
                     agent_seed_phrase=AGENT_SEED,
                 ),
                 readme=README,
-                description="VoiceCart - Voice-first shopping agent with real-time product search via ASI:One and Bright Data MCP. Find best deals across DoorDash, Walmart, Amazon. Built for TreeHacks 2026."
+                description="Voider - Voice-first shopping agent with real-time product search via ASI:One and Bright Data MCP. Find best deals across DoorDash, Walmart, Amazon. Built for TreeHacks 2026."
             )
             ctx.logger.info("✅ Registered with Agentverse!")
         except Exception as e:
@@ -608,7 +603,7 @@ async def on_startup(ctx: Context):
     
     ctx.logger.info("")
     ctx.logger.info("=" * 70)
-    ctx.logger.info("🎉 VoiceCart is LIVE!")
+    ctx.logger.info("🎉 Voider is LIVE!")
     ctx.logger.info("=" * 70)
 
 
