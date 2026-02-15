@@ -10,7 +10,7 @@ python-multipart>=0.0.6
 # Elasticsearch (pin to 8.x to match server version)
 elasticsearch>=8.12.0,<9.0.0
 
-# HTTP client for JINA API
+# HTTP client for JINA API and external services
 httpx>=0.26.0
 
 # Data validation
@@ -18,3 +18,10 @@ pydantic>=2.5.0
 
 # Environment variables
 python-dotenv>=1.0.0
+
+# Fetch.ai uAgents for Agentverse integration
+uagents>=0.18.0
+uagents-core>=0.5.0
+
+# OpenAI client (for ASI:One API compatibility)
+openai>=1.0.0

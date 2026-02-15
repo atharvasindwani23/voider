@@ -15,7 +15,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Import routers
-from memory import router as memory_router
+from memory import router as memory_router, initialize_memory_store, cleanup_memory_store
+from agents.api_router import router as agent_router
 
 
 @asynccontextmanager
@@ -23,9 +24,11 @@ async def lifespan(app: FastAPI):
     """Application lifespan handler."""
     # Startup
     print("🚀 VoiceCart API starting up...")
+    await initialize_memory_store()
     yield
     # Shutdown
     print("👋 VoiceCart API shutting down...")
+    await cleanup_memory_store()
 
 
 app = FastAPI(
@@ -46,6 +49,7 @@ app.add_middleware(
 
 # Include routers
 app.include_router(memory_router)
+app.include_router(agent_router)
 
 
 @app.get("/")

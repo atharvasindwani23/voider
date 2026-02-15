@@ -42,7 +42,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={"h-full w-full"}>
-      <body className={`antialiased w-full h-full lex flex-col`}>
+      <body className={`antialiased w-full h-full flex flex-col`}>
         <div className="flex flex-col flex-grow w-full">
           {children}
           <BackgroundWave />

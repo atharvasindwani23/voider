@@ -18,6 +18,8 @@ from .main import (
     UserContext,
     SearchQuery,
     SearchResult,
+    initialize_memory_store,
+    cleanup_memory_store,
 )
 
 __all__ = [
@@ -34,4 +36,6 @@ __all__ = [
     "UserContext",
     "SearchQuery",
     "SearchResult",
+    "initialize_memory_store",
+    "cleanup_memory_store",
 ]

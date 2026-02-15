@@ -15,7 +15,7 @@ export const VoiceCartLogo = ({ className }: { className?: string }) => {
         letterSpacing="-0.5"
         fill="currentColor"
       >
-        VoiceCart
+        Voider
       </text>
     </svg>
   );

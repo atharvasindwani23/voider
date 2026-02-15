@@ -210,6 +210,20 @@ export function ConversationalCommerce() {
     userIdRef.current = getUserId();
   }, []);
 
+  // Cleanup timeouts on unmount
+  useEffect(() => {
+    return () => {
+      if (subtitleTimeoutRef.current) clearTimeout(subtitleTimeoutRef.current);
+      if (orderConfirmationTimeoutRef.current) clearTimeout(orderConfirmationTimeoutRef.current);
+      if (autoConfirmTimerRef.current) clearTimeout(autoConfirmTimerRef.current);
+      if (memoryDebounceRef.current) clearTimeout(memoryDebounceRef.current);
+      // Stop media stream tracks
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+    };
+  }, []);
+
   // Handle location changes - store in backend memory
   const handleLocationChange = useCallback(async (position: GeolocationPosition) => {
     console.log("Location changed:", position);
@@ -338,7 +352,9 @@ export function ConversationalCommerce() {
     try {
       const stored = localStorage.getItem("voiceCartOrders");
       if (stored) setOrders(JSON.parse(stored));
-    } catch { /* */ }
+    } catch (error) {
+      console.error("Failed to load orders from localStorage:", error);
+    }
   }, []);
 
   const saveOrder = useCallback((order: Omit<OrderRecord, "id" | "timestamp">) => {
@@ -1006,7 +1022,7 @@ export function ConversationalCommerce() {
               <div className="flex flex-col items-center text-center space-y-8">
                 {/* Title */}
                 <h1 className="text-5xl font-light tracking-tight">
-                  VoiceCart
+                  Voider
                 </h1>
 
                 {/* Orb */}
@@ -1882,7 +1898,7 @@ export function ConversationalCommerce() {
           </DialogHeader>
           <div className="py-4">
             <p className="text-sm text-gray-600 mb-3">
-              VoiceCart uses your location to find nearby restaurants and stores,
+              Voider uses your location to find nearby restaurants and stores,
               calculate accurate delivery times, and provide personalized recommendations.
             </p>
             <p className="text-xs text-gray-400">

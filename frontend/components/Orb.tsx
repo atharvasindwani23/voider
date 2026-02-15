@@ -64,7 +64,7 @@ export function Orb({
     return (
       <motion.div
         className={baseClasses}
-        style={{ ...backgroundStyle, transform: `scale(${scale.get()})` }}
+        style={{ ...backgroundStyle, scale }}
       />
     );
   }

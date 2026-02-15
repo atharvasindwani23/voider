@@ -280,7 +280,8 @@ class ElasticsearchMemoryStore:
     ):
         self.es_host = es_host or ES_HOST
         self.es_api_key = es_api_key or ES_API_KEY
-        
+        self.jina_api_key = jina_api_key or JINA_API_KEY
+
         # Initialize Elasticsearch client
         if self.es_api_key:
             self.es = Elasticsearch(
@@ -746,25 +747,60 @@ async def get_store() -> ElasticsearchMemoryStore:
     """Dependency to get the memory store."""
     global _store
     if _store is None:
-        _store = ElasticsearchMemoryStore()
-        await _store.initialize()
+        raise HTTPException(
+            status_code=503,
+            detail="Memory service unavailable. JINA_API_KEY not configured."
+        )
     return _store
 
 
 @router.on_event("startup")
 async def startup():
-    """Initialize the memory store on startup."""
-    global _store
-    _store = ElasticsearchMemoryStore()
-    await _store.initialize()
+    """
+    Initialize the memory store on startup.
+    
+    NOTE: This decorator on a router is deprecated and may not work as expected.
+    The initialization is also called from app.py lifespan for reliability.
+    """
+    await initialize_memory_store()
 
 
 @router.on_event("shutdown")
 async def shutdown():
-    """Close connections on shutdown."""
+    """
+    Close connections on shutdown.
+    
+    NOTE: This decorator on a router is deprecated and may not work as expected.
+    The cleanup is also called from app.py lifespan for reliability.
+    """
+    await cleanup_memory_store()
+
+
+async def initialize_memory_store():
+    """Initialize the memory store. Called from app lifespan."""
+    global _store
+    if _store is not None:
+        return  # Already initialized
+    try:
+        _store = ElasticsearchMemoryStore(jina_api_key=JINA_API_KEY)
+        await _store.initialize()
+        print("✅ Memory store initialized successfully")
+    except ValueError as e:
+        # Missing API key - memory features will be disabled
+        print(f"⚠️  Memory store disabled: {e}")
+        _store = None
+    except Exception as e:
+        # Other errors - log but don't crash
+        print(f"⚠️  Memory store initialization failed: {e}")
+        _store = None
+
+
+async def cleanup_memory_store():
+    """Cleanup the memory store. Called from app lifespan."""
     global _store
     if _store:
         await _store.close()
+        _store = None
 
 
 # -----------------------------------------------------------------------------

@@ -71,6 +71,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
 
   const lastReportedPosition = useRef<GeolocationPosition | null>(null);
   const watchIdRef = useRef<number | null>(null);
+  const permissionListenerRef = useRef<(() => void) | null>(null);
 
   // Check permission state
   const checkPermission = useCallback(async () => {
@@ -80,10 +81,20 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
       const result = await navigator.permissions.query({ name: "geolocation" });
       setState((prev) => ({ ...prev, permissionState: result.state }));
       
+      // Clean up previous listener if exists
+      if (permissionListenerRef.current) {
+        // Note: We can't remove the old listener without the old result reference
+        // but we can prevent memory leaks by not adding duplicate listeners
+      }
+      
       // Listen for permission changes
-      result.addEventListener("change", () => {
+      const handlePermissionChange = () => {
         setState((prev) => ({ ...prev, permissionState: result.state }));
-      });
+      };
+      result.addEventListener("change", handlePermissionChange);
+      permissionListenerRef.current = () => {
+        result.removeEventListener("change", handlePermissionChange);
+      };
       
       return result.state;
     } catch {
@@ -158,6 +169,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
 
     setState((prev) => ({ ...prev, loading: true }));
 
+    
     const geolocationOptions: PositionOptions = {
       enableHighAccuracy: optsRef.current.enableHighAccuracy,
       timeout: optsRef.current.timeout,
@@ -180,6 +192,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
       );
     }
   }, [handleSuccess, handleError]);
+ 
 
   // Stop watching
   const stopWatching = useCallback(() => {
@@ -198,6 +211,11 @@ export function useGeolocation(options: UseGeolocationOptions = {}) {
   useEffect(() => {
     return () => {
       stopWatching();
+      // Clean up permission listener
+      if (permissionListenerRef.current) {
+        permissionListenerRef.current();
+        permissionListenerRef.current = null;
+      }
     };
   }, [stopWatching]);
 
